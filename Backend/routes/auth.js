@@ -3,8 +3,6 @@ import { Router } from "express";
 import { body, validationResult } from "express-validator";
 import bcrypt from "bcryptjs";
 import pool from "../db.js";
-import { randomBytes, createHash } from "node:crypto";
-import { sendVerificationEmail } from "../Service/emailService.js";
 
 const router = Router();
 
@@ -41,6 +39,27 @@ router.post(
       .bail()
       .custom((value) => Buffer.byteLength(value, "utf8") <= 72)
       .withMessage("Password must not exceed 72 bytes."),
+
+    body("department")
+      .isString()
+      .withMessage("Department must be text.")
+      .bail()
+      .trim()
+      .isLength({ min: 2, max: 150 })
+      .withMessage("Department must be between 2 and 150 characters."),
+
+    body("year_of_study")
+      .isString()
+      .withMessage("Year of study must be text.")
+      .bail()
+      .trim()
+      .isIn([
+        "Year 1",
+        "Year 2",
+        "Year 3",
+        "Year 4",
+      ])
+      .withMessage("Please select a valid year of study."),
   ],
   async (req, res) => {
     const errors = validationResult(req);
@@ -55,62 +74,59 @@ router.post(
       });
     }
 
-    const { full_name, email, phone, password } = req.body;
+    const {
+      full_name,
+      email,
+      phone,
+      password,
+      department,
+      year_of_study,
+    } = req.body;
 
     try {
       const passwordHash = await bcrypt.hash(password, 12);
 
       const result = await pool.query(
         `INSERT INTO members
-          (full_name, email, phone, password_hash)
-         VALUES ($1, $2, $3, $4)
-         RETURNING id, full_name, email, phone, role, email_verified`,
-        [full_name.trim(), email.toLowerCase(), phone.trim(), passwordHash],
+          (
+            full_name,
+            email,
+            phone,
+            password_hash,
+            department,
+            year_of_study
+          )
+         VALUES ($1, $2, $3, $4, $5, $6)
+         RETURNING
+            id,
+            full_name,
+            email,
+            phone,
+            department,
+            year_of_study,
+            role`,
+        [
+          full_name,
+          email,
+          phone,
+          passwordHash,
+          department,
+          year_of_study,
+        ],
       );
 
       const member = result.rows[0];
 
-      const token = randomBytes(32).toString("hex");
-      const tokenHash = createHash("sha256").update(token).digest("hex");
-
-      await pool.query(
-        `INSERT INTO email_verifications
-          (member_id, token_hash, expires_at)
-         VALUES ($1, $2, NOW() + INTERVAL '15 minutes')`,
-        [member.id, tokenHash],
-      );
-
-      const verificationUrl =
-        `${process.env.FRONTEND_URL}/verify-email` +
-        `?token=${token}&email=${encodeURIComponent(member.email)}`;
-
-      try {
-        const emailResult = await sendVerificationEmail(
-          member.email,
-          verificationUrl,
-        );
-
-        console.log("Verification email resent:", emailResult.id);
-      } catch (emailError) {
-        console.error("Verification email could not be sent.");
-
-        return res.status(502).json({
-          message:
-            "Your account was created, but the verification email could not be sent. Please try requesting a new verification email.",
-          code: "EMAIL_SEND_FAILED",
-        });
-      }
-
       return res.status(201).json({
-        message:
-          "Account created successfully. Please check your email to verify your account.",
+        message: "Account created successfully. You can now sign in.",
         member: {
           id: member.id,
           full_name: member.full_name,
           email: member.email,
           phone: member.phone,
+          department: member.department,
+          year_of_study: member.year_of_study,
           role: member.role,
-          email_verified: member.email_verified,
         },
       });
     } catch (error) {
@@ -120,165 +136,10 @@ router.post(
         });
       }
 
-      console.error("Registration error:", error.message);
+      console.error("Registration error:", error);
 
       return res.status(500).json({
         message: "Unable to create your account right now.",
-      });
-    }
-  },
-);
-
-router.post(
-  "/verify-email",
-  [
-    body("email")
-      .isEmail()
-      .withMessage("Enter a valid email address.")
-      .normalizeEmail(),
-
-    body("token")
-      .isString()
-      .withMessage("Verification token is required.")
-      .bail()
-      .matches(/^[a-f0-9]{64}$/i)
-      .withMessage("Invalid verification token."),
-  ],
-  async (req, res) => {
-    const errors = validationResult(req);
-
-    if (!errors.isEmpty()) {
-      return res.status(400).json({
-        message: "The verification link is invalid.",
-      });
-    }
-
-    const { email, token } = req.body;
-    const tokenHash = createHash("sha256").update(token).digest("hex");
-    const client = await pool.connect();
-
-    try {
-      await client.query("BEGIN");
-
-      const result = await client.query(
-        `SELECT ev.id, ev.member_id
-         FROM email_verifications ev
-         JOIN members m ON m.id = ev.member_id
-         WHERE m.email = $1
-           AND ev.token_hash = $2
-           AND ev.used_at IS NULL
-           AND ev.expires_at > NOW()
-         FOR UPDATE OF ev`,
-        [email.toLowerCase(), tokenHash],
-      );
-
-      if (result.rowCount === 0) {
-        await client.query("ROLLBACK");
-
-        return res.status(400).json({
-          message:
-            "This verification link is invalid, expired, or already used. Please request a new verification email.",
-          code: "INVALID_OR_EXPIRED_TOKEN",
-        });
-      }
-
-      const verification = result.rows[0];
-
-      await client.query(
-        `UPDATE email_verifications
-         SET used_at = NOW()
-         WHERE id = $1`,
-        [verification.id],
-      );
-
-      await client.query(
-        `UPDATE members
-         SET email_verified = TRUE,
-             updated_at = NOW()
-         WHERE id = $1`,
-        [verification.member_id],
-      );
-
-      await client.query("COMMIT");
-
-      return res.status(200).json({
-        message:
-          "Your email has been verified successfully. You can now sign in.",
-      });
-    } catch (error) {
-      await client.query("ROLLBACK");
-
-      console.error("Email verification error:", error.message);
-
-      return res.status(500).json({
-        message: "Unable to verify your email right now. Please try again.",
-      });
-    } finally {
-      client.release();
-    }
-  },
-);
-
-router.post(
-  "/resend-verification",
-  [
-    body("email")
-      .isEmail()
-      .withMessage("Enter a valid email address.")
-      .normalizeEmail(),
-  ],
-  async (req, res) => {
-    const errors = validationResult(req);
-
-    if (!errors.isEmpty()) {
-      return res.status(400).json({
-        message: "Enter a valid email address.",
-      });
-    }
-
-    const email = req.body.email.toLowerCase();
-
-    try {
-      const result = await pool.query(
-        `SELECT id, email, email_verified
-         FROM members
-         WHERE email = $1`,
-        [email],
-      );
-
-      const genericResponse = {
-        message:
-          "If this address belongs to an unverified account, a verification email will be sent.",
-      };
-
-      if (result.rowCount === 0 || result.rows[0].email_verified) {
-        return res.status(200).json(genericResponse);
-      }
-
-      const member = result.rows[0];
-      const token = randomBytes(32).toString("hex");
-      const tokenHash = createHash("sha256").update(token).digest("hex");
-
-      await pool.query(
-        `INSERT INTO email_verifications
-          (member_id, token_hash, expires_at)
-         VALUES ($1, $2, NOW() + INTERVAL '15 minutes')`,
-        [member.id, tokenHash],
-      );
-
-      const verificationUrl =
-        `${process.env.FRONTEND_URL}/verify-email` +
-        `?token=${token}&email=${encodeURIComponent(member.email)}`;
-
-      await sendVerificationEmail(member.email, verificationUrl);
-
-      return res.status(200).json(genericResponse);
-    } catch (error) {
-      console.error("Resend verification error:", error.message);
-
-      return res.status(500).json({
-        message:
-          "Unable to process your request right now. Please try again later.",
       });
     }
   },
@@ -316,8 +177,7 @@ router.post(
 
     try {
       const result = await pool.query(
-        `SELECT id, full_name, email, phone, password_hash,
-          role, email_verified
+        `SELECT id, full_name, email, phone, password_hash, role
          FROM members
          WHERE email = $1`,
         [email.toLowerCase()],
@@ -328,13 +188,6 @@ router.post(
       if (!member || !(await bcrypt.compare(password, member.password_hash))) {
         return res.status(401).json({
           message: "Invalid email or password.",
-        });
-      }
-
-      if (!member.email_verified) {
-        return res.status(403).json({
-          message: "Please verify your email address before logging in.",
-          code: "EMAIL_VERIFICATION_REQUIRED",
         });
       }
 
@@ -463,3 +316,4 @@ router.post("/logout", (req, res) => {
 });
 
 export default router;
+ 

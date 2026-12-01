@@ -2,13 +2,15 @@
 import "dotenv/config";
 import express from "express";
 import cors from "cors";
+import leadershipRoutes from "./routes/leadership.js";
 import session from "express-session";
 import connectPgSimple from "connect-pg-simple";
-
+import leadershipAppointmentRoutes from "./routes/leadershipAppointments.js";
 import pool from "./db.js";
 import authRoutes from "./routes/auth.js";
 import memberRoutes from "./routes/member.js";
 import eventRoutes from "./routes/events.js";
+import adminPermissionRoutes from "./routes/adminPermissions.js";
 
 const app = express();
 
@@ -55,7 +57,9 @@ app.use(
 app.use("/api/auth", authRoutes);
 app.use("/api/member", memberRoutes);
 app.use("/api/events", eventRoutes);
-
+app.use("/api/admin/permissions", adminPermissionRoutes);
+app.use("/api/leadership", leadershipRoutes);
+app.use("/api/leadership", leadershipAppointmentRoutes);
 app.get("/", (req, res) => {
   res.send("Welcome to the church website backend");
 });

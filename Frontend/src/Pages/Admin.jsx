@@ -30,6 +30,12 @@ import {
   CalendarCheck,
   BookOpen,
   ShieldAlert,
+  UserPlus,
+  BadgeCheck,
+  Camera,
+  CalendarPlus,
+  CalendarClock,
+  Check,
 } from "lucide-react";
 import { apiRequest } from "../Services/Api.js";
 import { useAuth } from "../Context/AuthContext";
@@ -42,6 +48,18 @@ const emptyForm = {
   time: "",
   venue: "",
   description: "",
+};
+
+const emptyYearForm = {
+  year_name: "",
+  start_date: "",
+  end_date: "",
+};
+
+const emptyRemovalForm = {
+  full_name: "",
+  email: "",
+  position_name: "",
 };
 
 const MAX_MB = 5;
@@ -58,6 +76,13 @@ const permissionOptions = [
     title: "Devotional management",
     description: "Create, edit and publish devotionals.",
     icon: BookOpen,
+  },
+  {
+    key: "leadership.manage",
+    title: "Leadership management",
+    description:
+      "Manage spiritual years, appointments, approvals and leadership photographs.",
+    icon: Crown,
   },
 ];
 
@@ -100,9 +125,48 @@ const Admin = () => {
     text: "",
   });
 
+  const [leadership, setLeadership] = useState({
+    year: null,
+    positions: [],
+  });
+  const [appointments, setAppointments] = useState([]);
+  const [leadershipLoading, setLeadershipLoading] = useState(false);
+  const [leadershipError, setLeadershipError] = useState("");
+  const [leadershipRefreshKey, setLeadershipRefreshKey] = useState(0);
+
+  const [spiritualYears, setSpiritualYears] = useState([]);
+  const [yearsLoading, setYearsLoading] = useState(false);
+  const [yearForm, setYearForm] = useState(emptyYearForm);
+  const [yearCreating, setYearCreating] = useState(false);
+  const [activatingYearId, setActivatingYearId] = useState(null);
+  const [yearMessage, setYearMessage] = useState({
+    type: "",
+    text: "",
+  });
+
+  const [leaderPositionId, setLeaderPositionId] = useState("");
+  const [leaderSearch, setLeaderSearch] = useState("");
+  const [leaderResults, setLeaderResults] = useState([]);
+  const [leaderMember, setLeaderMember] = useState(null);
+  const [leaderBusy, setLeaderBusy] = useState(false);
+  const [reviewingId, setReviewingId] = useState(null);
+  const [photoUploadingId, setPhotoUploadingId] = useState(null);
+  const [leaderMessage, setLeaderMessage] = useState({
+    type: "",
+    text: "",
+  });
+
+  const [removalTarget, setRemovalTarget] = useState(null);
+  const [removalForm, setRemovalForm] = useState(emptyRemovalForm);
+  const [removingId, setRemovingId] = useState(null);
+
   const fileInputRef = useRef(null);
 
-  const { events, loading, error: eventsError } = useEvents({
+  const {
+    events,
+    loading,
+    error: eventsError,
+  } = useEvents({
     includePast: true,
     refreshKey,
   });
@@ -132,7 +196,7 @@ const Admin = () => {
         });
 
         const response = await apiRequest(
-          `/member/admin?${params.toString()}`
+          `/member/admin?${params.toString()}`,
         );
 
         if (!cancelled) {
@@ -143,7 +207,7 @@ const Admin = () => {
               limit: 20,
               total: 0,
               totalPages: 0,
-            }
+            },
           );
         }
       } catch (error) {
@@ -172,11 +236,194 @@ const Admin = () => {
     setMemberRefreshKey((prev) => prev + 1);
   };
 
+  const refreshLeadership = () => {
+    setLeadershipRefreshKey((prev) => prev + 1);
+  };
+
+  useEffect(() => {
+    if (activeTab !== "leadership") return;
+
+    let cancelled = false;
+
+    const load = async () => {
+      setLeadershipLoading(true);
+      setLeadershipError("");
+
+      try {
+        const [current, list, yearsResponse] = await Promise.all([
+          apiRequest("/leadership/current"),
+          apiRequest("/leadership/appointments"),
+          apiRequest("/leadership/years"),
+        ]);
+
+        if (!cancelled) {
+          setLeadership({
+            year: current.spiritual_year,
+            positions: current.positions || [],
+          });
+
+          setAppointments(list.appointments || []);
+          setSpiritualYears(yearsResponse.years || []);
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setLeadershipError(error.message || "Unable to load leadership.");
+        }
+      } finally {
+        if (!cancelled) {
+          setLeadershipLoading(false);
+        }
+      }
+    };
+
+    load();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, leadershipRefreshKey]);
+
+  useEffect(() => {
+    if (activeTab !== "leadership" || leaderSearch.trim().length < 2) {
+      setLeaderResults([]);
+      return;
+    }
+
+    let cancelled = false;
+
+    const timer = setTimeout(async () => {
+      try {
+        const params = new URLSearchParams({
+          page: "1",
+          limit: "6",
+          search: leaderSearch.trim(),
+        });
+
+        const response = await apiRequest(
+          `/member/admin?${params.toString()}`,
+        );
+
+        if (!cancelled) {
+          setLeaderResults(response.members || []);
+        }
+      } catch {
+        if (!cancelled) {
+          setLeaderResults([]);
+        }
+      }
+    }, 300);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [activeTab, leaderSearch]);
+
   const handleChange = (e) => {
     setForm((prev) => ({
       ...prev,
       [e.target.name]: e.target.value,
     }));
+  };
+
+  const handleYearChange = (e) => {
+    setYearForm((prev) => ({
+      ...prev,
+      [e.target.name]: e.target.value,
+    }));
+  };
+
+  const handleCreateYear = async (e) => {
+    e.preventDefault();
+
+    const yearName = yearForm.year_name.trim();
+
+    if (!yearName || !yearForm.start_date || !yearForm.end_date) {
+      setYearMessage({
+        type: "error",
+        text: "Fill in the spiritual year name, start date and end date.",
+      });
+      return;
+    }
+
+    if (yearForm.end_date <= yearForm.start_date) {
+      setYearMessage({
+        type: "error",
+        text: "The end date must be after the start date.",
+      });
+      return;
+    }
+
+    setYearCreating(true);
+    setYearMessage({ type: "", text: "" });
+
+    try {
+      const response = await apiRequest("/leadership/years", {
+        method: "POST",
+        body: JSON.stringify({
+          year_name: yearName,
+          start_date: yearForm.start_date,
+          end_date: yearForm.end_date,
+        }),
+      });
+
+      setYearMessage({
+        type: "success",
+        text: response.message || "Spiritual year created successfully.",
+      });
+
+      setYearForm(emptyYearForm);
+      refreshLeadership();
+    } catch (error) {
+      setYearMessage({
+        type: "error",
+        text: error.message || "Unable to create spiritual year.",
+      });
+    } finally {
+      setYearCreating(false);
+    }
+  };
+
+  const handleActivateYear = async (year) => {
+    if (year.status !== "draft") return;
+
+    const hasActiveYear = Boolean(leadership.year);
+
+    const confirmation = hasActiveYear
+      ? `Activating "${year.year_name}" will close the currently active spiritual year and end its active appointments. Continue?`
+      : `Activate "${year.year_name}"?`;
+
+    if (!window.confirm(confirmation)) return;
+
+    setActivatingYearId(year.id);
+    setYearMessage({ type: "", text: "" });
+
+    try {
+      const response = await apiRequest(
+        `/leadership/years/${year.id}/activate`,
+        {
+          method: "POST",
+        },
+      );
+
+      setYearMessage({
+        type: "success",
+        text: response.message || "Spiritual year activated successfully.",
+      });
+
+      setLeaderPositionId("");
+      setLeaderMember(null);
+      setLeaderSearch("");
+      setLeaderResults([]);
+      refreshLeadership();
+    } catch (error) {
+      setYearMessage({
+        type: "error",
+        text: error.message || "Unable to activate spiritual year.",
+      });
+    } finally {
+      setActivatingYearId(null);
+    }
   };
 
   const handleFile = (e) => {
@@ -239,9 +486,7 @@ const Admin = () => {
     setMessage({ type: "", text: "" });
 
     try {
-      const startDate = new Date(
-        `${form.date}T${form.time || "00:00"}`
-      );
+      const startDate = new Date(`${form.date}T${form.time || "00:00"}`);
 
       if (Number.isNaN(startDate.getTime())) {
         throw new Error("Enter a valid event date and time.");
@@ -273,7 +518,7 @@ const Admin = () => {
 
         if (!eventId) {
           throw new Error(
-            "Event was created, but its ID was not returned by the server. Check your POST /events response."
+            "Event was created, but its ID was not returned by the server. Check your POST /events response.",
           );
         }
 
@@ -390,7 +635,7 @@ const Admin = () => {
         `/events/${event.id}/${isPublished ? "unpublish" : "publish"}`,
         {
           method: "PATCH",
-        }
+        },
       );
 
       setMessage({
@@ -432,14 +677,12 @@ const Admin = () => {
           ? member.permissions.map((permission) =>
               typeof permission === "string"
                 ? permission
-                : permission.permission_key
+                : permission.permission_key,
             )
-          : []
+          : [],
       );
     } catch (error) {
-      setMembersError(
-        error.message || "Unable to retrieve member details."
-      );
+      setMembersError(error.message || "Unable to retrieve member details.");
     } finally {
       setMemberDetailsLoading(false);
     }
@@ -449,7 +692,7 @@ const Admin = () => {
     setAccessPermissions((current) =>
       current.includes(permissionKey)
         ? current.filter((permission) => permission !== permissionKey)
-        : [...current, permissionKey]
+        : [...current, permissionKey],
     );
   };
 
@@ -477,7 +720,7 @@ const Admin = () => {
       });
 
       const response = await apiRequest(
-        `/member/admin/${selectedMember.id}`
+        `/member/admin/${selectedMember.id}`,
       );
 
       setSelectedMember(response.member);
@@ -487,9 +730,9 @@ const Admin = () => {
           ? response.member.permissions.map((permission) =>
               typeof permission === "string"
                 ? permission
-                : permission.permission_key
+                : permission.permission_key,
             )
-          : []
+          : [],
       );
 
       setAccessMessage({
@@ -505,6 +748,210 @@ const Admin = () => {
       });
     } finally {
       setAccessSaving(false);
+    }
+  };
+
+  const handleAddLeader = async (e) => {
+    e.preventDefault();
+
+    if (!leadership.year) {
+      setLeaderMessage({
+        type: "error",
+        text: "Activate a spiritual year before adding leaders.",
+      });
+      return;
+    }
+
+    if (!leaderMember || !leaderPositionId) {
+      setLeaderMessage({
+        type: "error",
+        text: "Select a member and a position.",
+      });
+      return;
+    }
+
+    setLeaderBusy(true);
+    setLeaderMessage({ type: "", text: "" });
+
+    try {
+      const response = await apiRequest("/leadership/appointments", {
+        method: "POST",
+        body: JSON.stringify({
+          member_id: leaderMember.id,
+          position_id: Number(leaderPositionId),
+        }),
+      });
+
+      setLeaderMessage({
+        type: "success",
+        text: response.message,
+      });
+
+      setLeaderMember(null);
+      setLeaderSearch("");
+      setLeaderResults([]);
+      setLeaderPositionId("");
+      refreshLeadership();
+    } catch (error) {
+      setLeaderMessage({
+        type: "error",
+        text: error.message || "Unable to add leader.",
+      });
+    } finally {
+      setLeaderBusy(false);
+    }
+  };
+
+  const handleReview = async (id, action) => {
+    setReviewingId(id);
+    setLeaderMessage({ type: "", text: "" });
+
+    try {
+      const response = await apiRequest(
+        `/leadership/appointments/${id}/${action}`,
+        { method: "POST" },
+      );
+
+      setLeaderMessage({
+        type: "success",
+        text: response.message,
+      });
+
+      refreshLeadership();
+    } catch (error) {
+      setLeaderMessage({
+        type: "error",
+        text: error.message || "Unable to update appointment.",
+      });
+    } finally {
+      setReviewingId(null);
+    }
+  };
+
+  const openRemovalDialog = (appointment) => {
+    setRemovalTarget(appointment);
+    setRemovalForm(emptyRemovalForm);
+    setLeaderMessage({ type: "", text: "" });
+  };
+
+  const closeRemovalDialog = () => {
+    if (removingId !== null) return;
+
+    setRemovalTarget(null);
+    setRemovalForm(emptyRemovalForm);
+  };
+
+  const handleRemovalFormChange = (e) => {
+    setRemovalForm((previous) => ({
+      ...previous,
+      [e.target.name]: e.target.value,
+    }));
+  };
+
+  const removalDetailsMatch = Boolean(
+    removalTarget &&
+      removalForm.full_name.trim().toLowerCase() ===
+        String(removalTarget.full_name || "").trim().toLowerCase() &&
+      removalForm.email.trim().toLowerCase() ===
+        String(removalTarget.email || "").trim().toLowerCase() &&
+      removalForm.position_name.trim().toLowerCase() ===
+        String(removalTarget.position_name || "").trim().toLowerCase(),
+  );
+
+  const handleRemoveLeader = async (e) => {
+    e.preventDefault();
+
+    if (!removalTarget || !removalDetailsMatch) return;
+
+    setRemovingId(removalTarget.id);
+    setLeaderMessage({ type: "", text: "" });
+
+    try {
+      const response = await apiRequest(
+        `/leadership/appointments/${removalTarget.id}/remove`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            full_name: removalForm.full_name.trim(),
+            email: removalForm.email.trim(),
+            position_name: removalForm.position_name.trim(),
+          }),
+        },
+      );
+
+      setRemovalTarget(null);
+      setRemovalForm(emptyRemovalForm);
+
+      setLeaderMessage({
+        type: "success",
+        text:
+          response.message ||
+          "Leader removed successfully. The appointment has been archived.",
+      });
+
+      refreshLeadership();
+    } catch (error) {
+      setLeaderMessage({
+        type: "error",
+        text: error.message || "Unable to remove this leader.",
+      });
+    } finally {
+      setRemovingId(null);
+    }
+  };
+
+  const handleLeadershipPhoto = async (appointmentId, selectedFile) => {
+    if (!selectedFile) return;
+
+    if (
+      !["image/jpeg", "image/png", "image/webp"].includes(selectedFile.type)
+    ) {
+      setLeaderMessage({
+        type: "error",
+        text: "Choose a JPG, PNG or WebP photograph.",
+      });
+      return;
+    }
+
+    if (selectedFile.size > MAX_MB * 1024 * 1024) {
+      setLeaderMessage({
+        type: "error",
+        text: `Leadership photograph must not exceed ${MAX_MB} MB.`,
+      });
+      return;
+    }
+
+    const formData = new FormData();
+    formData.append("photo", selectedFile);
+
+    setPhotoUploadingId(appointmentId);
+    setLeaderMessage({ type: "", text: "" });
+
+    try {
+      const response = await apiRequest(
+        `/leadership/appointments/${appointmentId}/photo`,
+        {
+          method: "POST",
+          body: formData,
+        },
+      );
+
+      setLeaderMessage({
+        type: "success",
+        text:
+          response.message ||
+          "Leadership photograph uploaded successfully.",
+      });
+
+      refreshLeadership();
+    } catch (error) {
+      setLeaderMessage({
+        type: "error",
+        text:
+          error.message || "Unable to upload leadership photograph.",
+      });
+    } finally {
+      setPhotoUploadingId(null);
     }
   };
 
@@ -547,6 +994,18 @@ const Admin = () => {
     }
 
     return "bg-blue-50 text-[#3154A5] ring-blue-100";
+  };
+
+  const yearStatusStyle = (status) => {
+    if (status === "active") {
+      return "bg-green-50 text-green-700";
+    }
+
+    if (status === "closed") {
+      return "bg-slate-100 text-slate-600";
+    }
+
+    return "bg-amber-50 text-amber-700";
   };
 
   return (
@@ -669,6 +1128,22 @@ const Admin = () => {
             >
               {pagination.total}
             </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab("leadership");
+              setSelectedMember(null);
+            }}
+            className={`inline-flex items-center gap-2 rounded-xl px-5 py-3 text-sm font-semibold transition ${
+              activeTab === "leadership"
+                ? "bg-[#3154A5] text-white shadow-sm"
+                : "text-slate-500 hover:bg-slate-50 hover:text-[#3154A5]"
+            }`}
+          >
+            <Crown className="h-4 w-4" />
+            Leadership
           </button>
         </div>
 
@@ -978,6 +1453,634 @@ const Admin = () => {
           </div>
         )}
 
+        {activeTab === "leadership" && (
+          <div className="mt-7 space-y-6">
+            {leadershipError && (
+              <p className="rounded-xl bg-red-50 p-3 text-sm text-red-700">
+                {leadershipError}
+              </p>
+            )}
+
+            {yearMessage.text && (
+              <p
+                role="status"
+                className={`rounded-xl px-4 py-3 text-sm ${
+                  yearMessage.type === "error"
+                    ? "bg-red-50 text-red-700"
+                    : "bg-green-50 text-green-700"
+                }`}
+              >
+                {yearMessage.text}
+              </p>
+            )}
+
+            {leaderMessage.text && (
+              <p
+                role="status"
+                className={`rounded-xl px-4 py-3 text-sm ${
+                  leaderMessage.type === "error"
+                    ? "bg-red-50 text-red-700"
+                    : "bg-green-50 text-green-700"
+                }`}
+              >
+                {leaderMessage.text}
+              </p>
+            )}
+
+            {leadershipLoading ? (
+              <div className="flex items-center justify-center gap-3 rounded-2xl border border-slate-200 bg-white py-16 text-sm text-slate-500">
+                <LoaderCircle className="h-5 w-5 animate-spin" />
+                Loading leadership...
+              </div>
+            ) : (
+              <>
+                <div className="grid items-start gap-6 lg:grid-cols-[0.9fr_1.1fr]">
+                  <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-7">
+                    <div className="flex items-center gap-3">
+                      <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#3154A5]/10 text-[#3154A5]">
+                        <CalendarPlus className="h-5 w-5" />
+                      </div>
+                      <div>
+                        <p className="text-xs font-semibold uppercase tracking-wider text-[#762A7D]">
+                          Leadership administration
+                        </p>
+                        <h2 className="mt-1 text-xl font-bold text-[#172B55]">
+                          Create spiritual year
+                        </h2>
+                      </div>
+                    </div>
+
+                    <p className="mt-3 text-sm leading-6 text-slate-500">
+                      Create a spiritual year before appointing executive
+                      leaders. New years are saved as drafts until activated.
+                    </p>
+
+                    <form onSubmit={handleCreateYear} className="mt-5">
+                      <label
+                        htmlFor="year-name"
+                        className="block text-sm font-semibold text-slate-700"
+                      >
+                        Spiritual year name
+                      </label>
+                      <input
+                        id="year-name"
+                        name="year_name"
+                        type="text"
+                        required
+                        maxLength={20}
+                        value={yearForm.year_name}
+                        onChange={handleYearChange}
+                        placeholder="e.g. 2026/2027"
+                        className={inputClass}
+                      />
+
+                      <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                        <div>
+                          <label
+                            htmlFor="year-start"
+                            className="block text-sm font-semibold text-slate-700"
+                          >
+                            Start date
+                          </label>
+                          <input
+                            id="year-start"
+                            name="start_date"
+                            type="date"
+                            required
+                            value={yearForm.start_date}
+                            onChange={handleYearChange}
+                            className={inputClass}
+                          />
+                        </div>
+
+                        <div>
+                          <label
+                            htmlFor="year-end"
+                            className="block text-sm font-semibold text-slate-700"
+                          >
+                            End date
+                          </label>
+                          <input
+                            id="year-end"
+                            name="end_date"
+                            type="date"
+                            required
+                            min={yearForm.start_date || undefined}
+                            value={yearForm.end_date}
+                            onChange={handleYearChange}
+                            className={inputClass}
+                          />
+                        </div>
+                      </div>
+
+                      <button
+                        type="submit"
+                        disabled={yearCreating}
+                        className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#3154A5] py-3.5 font-semibold text-white transition hover:bg-[#263F7C] disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        {yearCreating ? (
+                          <LoaderCircle className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <CalendarPlus className="h-4 w-4" />
+                        )}
+                        {yearCreating
+                          ? "Creating spiritual year..."
+                          : "Create spiritual year"}
+                      </button>
+                    </form>
+                  </div>
+
+                  <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-7">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <p className="text-xs font-semibold uppercase tracking-wider text-[#762A7D]">
+                          Year administration
+                        </p>
+                        <h2 className="mt-1 text-xl font-bold text-[#172B55]">
+                          Spiritual years
+                        </h2>
+                        <p className="mt-1 text-sm text-slate-500">
+                          Activate a draft year to begin appointing leaders.
+                        </p>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={refreshLeadership}
+                        disabled={leadershipLoading}
+                        className="inline-flex items-center gap-2 rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-600 transition hover:bg-slate-50 disabled:opacity-50"
+                      >
+                        <RefreshCw
+                          className={`h-4 w-4 ${
+                            leadershipLoading ? "animate-spin" : ""
+                          }`}
+                        />
+                        Refresh
+                      </button>
+                    </div>
+
+                    <div className="mt-5 rounded-xl border border-[#3154A5]/15 bg-[#3154A5]/[0.045] p-4">
+                      <div className="flex items-center gap-2 text-sm font-semibold text-[#3154A5]">
+                        <CalendarClock className="h-4 w-4" />
+                        Currently active year
+                      </div>
+
+                      {leadership.year ? (
+                        <>
+                          <p className="mt-2 text-lg font-bold text-[#172B55]">
+                            {leadership.year.year_name}
+                          </p>
+                          <p className="mt-1 text-xs text-slate-500">
+                            {formatDate(leadership.year.start_date)} –{" "}
+                            {formatDate(leadership.year.end_date)}
+                          </p>
+                        </>
+                      ) : (
+                        <p className="mt-2 text-sm text-slate-600">
+                          No spiritual year is currently active. Activate a
+                          draft year below to enable leader appointments.
+                        </p>
+                      )}
+                    </div>
+
+                    {spiritualYears.length === 0 ? (
+                      <div className="py-10 text-center">
+                        <CalendarDays className="mx-auto h-9 w-9 text-slate-300" />
+                        <p className="mt-3 font-semibold text-slate-600">
+                          No spiritual years created
+                        </p>
+                        <p className="mt-1 text-sm text-slate-400">
+                          Create your first spiritual year using the form.
+                        </p>
+                      </div>
+                    ) : (
+                      <ul className="mt-5 space-y-3">
+                        {spiritualYears.map((year) => {
+                          const isActive = year.status === "active";
+                          const isDraft = year.status === "draft";
+                          const isActivating = activatingYearId === year.id;
+
+                          return (
+                            <li
+                              key={year.id}
+                              className="rounded-xl border border-slate-200 p-4"
+                            >
+                              <div className="flex flex-wrap items-start justify-between gap-3">
+                                <div className="min-w-0">
+                                  <p className="font-bold text-[#172B55]">
+                                    {year.year_name}
+                                  </p>
+                                  <p className="mt-1 text-xs text-slate-500">
+                                    {formatDate(year.start_date)} –{" "}
+                                    {formatDate(year.end_date)}
+                                  </p>
+                                  <p className="mt-2 text-xs text-slate-500">
+                                    {Number(year.appointment_count || 0)}{" "}
+                                    appointments
+                                  </p>
+                                </div>
+
+                                <span
+                                  className={`inline-flex rounded-full px-3 py-1.5 text-xs font-semibold capitalize ${yearStatusStyle(year.status)}`}
+                                >
+                                  {year.status}
+                                </span>
+                              </div>
+
+                              {isDraft && (
+                                <div className="mt-4 border-t border-slate-100 pt-3">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleActivateYear(year)}
+                                    disabled={
+                                      activatingYearId !== null ||
+                                      yearCreating
+                                    }
+                                    className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[#3154A5] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[#263F7C] disabled:cursor-not-allowed disabled:opacity-50"
+                                  >
+                                    {isActivating ? (
+                                      <LoaderCircle className="h-4 w-4 animate-spin" />
+                                    ) : (
+                                      <Check className="h-4 w-4" />
+                                    )}
+                                    {isActivating
+                                      ? "Activating..."
+                                      : "Activate spiritual year"}
+                                  </button>
+                                </div>
+                              )}
+
+                              {isActive && (
+                                <div className="mt-3 flex items-center gap-2 border-t border-slate-100 pt-3 text-xs font-semibold text-green-700">
+                                  <CheckCircle2 className="h-4 w-4" />
+                                  This is the current spiritual year.
+                                </div>
+                              )}
+
+                              {year.status === "closed" && (
+                                <div className="mt-3 border-t border-slate-100 pt-3 text-xs text-slate-500">
+                                  This spiritual year has been closed and
+                                  retained for leadership history.
+                                </div>
+                              )}
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid items-start gap-7 lg:grid-cols-[0.9fr_1.1fr]">
+                  <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-7">
+                    <p className="text-xs font-semibold uppercase tracking-wider text-[#762A7D]">
+                      Leadership administration
+                    </p>
+                    <h2 className="mt-1 text-xl font-bold text-[#172B55]">
+                      Add a leader
+                    </h2>
+
+                    <p className="mt-2 text-sm text-slate-500">
+                      {leadership.year
+                        ? `Active spiritual year: ${leadership.year.year_name}`
+                        : "No active spiritual year. Create and activate a spiritual year above before adding leaders."}
+                    </p>
+
+                    <form onSubmit={handleAddLeader}>
+                      <label
+                        htmlFor="leader-position"
+                        className="mt-6 block text-sm font-semibold text-slate-700"
+                      >
+                        Position
+                      </label>
+
+                      <select
+                        id="leader-position"
+                        value={leaderPositionId}
+                        onChange={(e) =>
+                          setLeaderPositionId(e.target.value)
+                        }
+                        disabled={!leadership.year}
+                        className={inputClass}
+                      >
+                        <option value="">Select a position</option>
+                        {leadership.positions.map((position) => {
+                          const filled = appointments.some(
+                            (item) =>
+                              String(item.position_id) ===
+                                String(position.position_id) &&
+                              !item.ended_at &&
+                              item.approval_status !== "rejected",
+                          );
+
+                          return (
+                            <option
+                              key={position.position_id}
+                              value={position.position_id}
+                              disabled={filled}
+                            >
+                              {position.position_name}
+                              {filled ? " (filled)" : ""}
+                            </option>
+                          );
+                        })}
+                      </select>
+
+                      <label
+                        htmlFor="leader-search"
+                        className="mt-4 block text-sm font-semibold text-slate-700"
+                      >
+                        Member
+                      </label>
+
+                      {leaderMember ? (
+                        <div className="mt-1 flex items-center justify-between gap-3 rounded-xl border border-[#3154A5]/30 bg-[#3154A5]/[0.045] px-4 py-3">
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-semibold text-slate-800">
+                              {leaderMember.full_name}
+                            </p>
+                            <p className="truncate text-xs text-slate-500">
+                              {leaderMember.email}
+                            </p>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => setLeaderMember(null)}
+                            className="rounded-lg p-2 text-slate-400 hover:bg-white"
+                            aria-label="Clear selected member"
+                          >
+                            <X className="h-4 w-4" />
+                          </button>
+                        </div>
+                      ) : (
+                        <>
+                          <input
+                            id="leader-search"
+                            type="search"
+                            value={leaderSearch}
+                            onChange={(e) =>
+                              setLeaderSearch(e.target.value)
+                            }
+                            disabled={!leadership.year}
+                            placeholder="Search by name, email or phone..."
+                            className={inputClass}
+                          />
+
+                          {leaderResults.length > 0 && (
+                            <ul className="mt-2 divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200 bg-white">
+                              {leaderResults.map((member) => (
+                                <li key={member.id}>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setLeaderMember(member);
+                                      setLeaderResults([]);
+                                    }}
+                                    className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-slate-50"
+                                  >
+                                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#3154A5]/10 text-sm font-bold text-[#3154A5]">
+                                      {member.full_name
+                                        ?.charAt(0)
+                                        ?.toUpperCase() || "M"}
+                                    </div>
+                                    <div className="min-w-0">
+                                      <p className="truncate text-sm font-semibold text-slate-800">
+                                        {member.full_name}
+                                      </p>
+                                      <p className="truncate text-xs text-slate-500">
+                                        {member.email}
+                                      </p>
+                                    </div>
+                                  </button>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </>
+                      )}
+
+                      <button
+                        type="submit"
+                        disabled={
+                          leaderBusy ||
+                          !leadership.year ||
+                          !leaderMember ||
+                          !leaderPositionId
+                        }
+                        className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#3154A5] py-3.5 font-semibold text-white hover:bg-[#263F7C] disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        {leaderBusy ? (
+                          <LoaderCircle className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <UserPlus className="h-4 w-4" />
+                        )}
+                        {leaderBusy ? "Adding leader..." : "Add leader"}
+                      </button>
+                    </form>
+                  </div>
+
+                  <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-7">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <p className="text-xs font-semibold uppercase tracking-wider text-[#762A7D]">
+                          Appointments and photographs
+                        </p>
+                        <h2 className="mt-1 text-xl font-bold text-[#172B55]">
+                          Current leadership
+                        </h2>
+                        <p className="mt-1 text-sm text-slate-500">
+                          Verify appointments and manage official leadership
+                          photographs.
+                        </p>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={refreshLeadership}
+                        disabled={leadershipLoading}
+                        className="inline-flex items-center gap-2 rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-50"
+                      >
+                        <RefreshCw
+                          className={`h-4 w-4 ${
+                            leadershipLoading ? "animate-spin" : ""
+                          }`}
+                        />
+                        Refresh
+                      </button>
+                    </div>
+
+                    {appointments.length === 0 ? (
+                      <div className="py-12 text-center">
+                        <Crown className="mx-auto h-10 w-10 text-slate-300" />
+                        <p className="mt-3 font-semibold text-slate-600">
+                          No appointments yet
+                        </p>
+                        <p className="mt-1 text-sm text-slate-400">
+                          Add a leader to begin the verification process.
+                        </p>
+                      </div>
+                    ) : (
+                      <ul className="mt-5 space-y-3">
+                        {appointments.map((item) => {
+                          const pending =
+                            item.approval_status === "pending";
+                          const approved =
+                            item.approval_status === "approved";
+                          const canRemove =
+                            (pending || approved) && !item.ended_at;
+
+                          return (
+                            <li
+                              key={item.id}
+                              className="rounded-2xl border border-slate-200 p-4"
+                            >
+                              <div className="flex flex-wrap items-start justify-between gap-3">
+                                <div className="min-w-0">
+                                  <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                                    {item.position_name}
+                                  </p>
+                                  <p className="mt-1 font-bold text-[#172B55]">
+                                    {item.full_name}
+                                  </p>
+                                  <p className="truncate text-xs text-slate-500">
+                                    {item.email}
+                                  </p>
+                                </div>
+
+                                <span
+                                  className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${
+                                    pending
+                                      ? "bg-amber-50 text-amber-700"
+                                      : approved
+                                        ? "bg-green-50 text-green-700"
+                                        : "bg-red-50 text-red-700"
+                                  }`}
+                                >
+                                  {pending ? (
+                                    <ShieldAlert className="h-3.5 w-3.5" />
+                                  ) : approved ? (
+                                    <BadgeCheck className="h-3.5 w-3.5" />
+                                  ) : (
+                                    <XCircle className="h-3.5 w-3.5" />
+                                  )}
+                                  {pending
+                                    ? "Awaiting verification"
+                                    : approved
+                                      ? "Verified and published"
+                                      : "Rejected"}
+                                </span>
+                              </div>
+
+                              {pending && (
+                                <div className="mt-4 flex flex-wrap justify-end gap-2 border-t border-slate-100 pt-3">
+                                  <button
+                                    type="button"
+                                    disabled={reviewingId === item.id}
+                                    onClick={() =>
+                                      handleReview(item.id, "reject")
+                                    }
+                                    className="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold text-red-600 hover:bg-red-50 disabled:opacity-50"
+                                  >
+                                    <XCircle className="h-4 w-4" />
+                                    Reject
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    disabled={reviewingId === item.id}
+                                    onClick={() =>
+                                      handleReview(item.id, "approve")
+                                    }
+                                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#3154A5] px-3 py-2 text-xs font-semibold text-white hover:bg-[#263F7C] disabled:opacity-50"
+                                  >
+                                    {reviewingId === item.id ? (
+                                      <LoaderCircle className="h-4 w-4 animate-spin" />
+                                    ) : (
+                                      <CheckCircle2 className="h-4 w-4" />
+                                    )}
+                                    Verify and publish
+                                  </button>
+                                </div>
+                              )}
+
+                              {approved && (
+                                <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
+                                  <span
+                                    className={`text-xs font-semibold ${
+                                      item.has_photo
+                                        ? "text-green-700"
+                                        : "text-amber-700"
+                                    }`}
+                                  >
+                                    {item.has_photo
+                                      ? "Leadership photograph uploaded"
+                                      : "No leadership photograph uploaded"}
+                                  </span>
+
+                                  <label
+                                    className={`inline-flex cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold ${
+                                      item.has_photo
+                                        ? "border border-slate-200 text-slate-700 hover:bg-slate-50"
+                                        : "bg-[#3154A5] text-white hover:bg-[#263F7C]"
+                                    } ${
+                                      photoUploadingId === item.id
+                                        ? "pointer-events-none opacity-60"
+                                        : ""
+                                    }`}
+                                  >
+                                    <Camera className="h-4 w-4" />
+                                    {photoUploadingId === item.id
+                                      ? "Uploading..."
+                                      : item.has_photo
+                                        ? "Replace photograph"
+                                        : "Upload photograph"}
+
+                                    <input
+                                      type="file"
+                                      accept="image/jpeg,image/png,image/webp"
+                                      className="sr-only"
+                                      disabled={
+                                        photoUploadingId === item.id
+                                      }
+                                      onChange={(e) => {
+                                        const picked = e.target.files?.[0];
+                                        handleLeadershipPhoto(
+                                          item.id,
+                                          picked,
+                                        );
+                                        e.target.value = "";
+                                      }}
+                                    />
+                                  </label>
+                                </div>
+                              )}
+
+                              {canRemove && (
+                                <div className="mt-3 flex justify-end border-t border-slate-100 pt-3">
+                                  <button
+                                    type="button"
+                                    onClick={() => openRemovalDialog(item)}
+                                    disabled={removingId === item.id}
+                                    className="inline-flex items-center gap-2 rounded-lg border border-red-200 px-3 py-2 text-xs font-semibold text-red-600 transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
+                                  >
+                                    <Trash2 className="h-4 w-4" />
+                                    Remove leader
+                                  </button>
+                                </div>
+                              )}
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+
         {activeTab === "members" && (
           <div className="mt-7 space-y-6">
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -989,12 +2092,16 @@ const Admin = () => {
                 <p className="mt-3 text-3xl font-bold text-[#172B55] tabular-nums">
                   {pagination.total}
                 </p>
-                <p className="mt-1 text-xs text-slate-400">Registered accounts</p>
+                <p className="mt-1 text-xs text-slate-400">
+                  Registered accounts
+                </p>
               </div>
 
               <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
                 <div className="flex items-center justify-between">
-                  <span className="text-sm text-slate-500">Administrators</span>
+                  <span className="text-sm text-slate-500">
+                    Administrators
+                  </span>
                   <ShieldCheck className="h-5 w-5 text-[#762A7D]" />
                 </div>
                 <p className="mt-3 text-3xl font-bold text-[#172B55] tabular-nums">
@@ -1095,9 +2202,13 @@ const Admin = () => {
                         <thead>
                           <tr className="border-b border-slate-200 text-xs uppercase tracking-wider text-slate-400">
                             <th className="px-4 py-4 font-semibold">Member</th>
-                            <th className="px-4 py-4 font-semibold">Contact</th>
+                            <th className="px-4 py-4 font-semibold">
+                              Contact
+                            </th>
                             <th className="px-4 py-4 font-semibold">Role</th>
-                            <th className="px-4 py-4 font-semibold">Verification</th>
+                            <th className="px-4 py-4 font-semibold">
+                              Verification
+                            </th>
                             <th className="px-4 py-4 text-right font-semibold">
                               Action
                             </th>
@@ -1113,7 +2224,9 @@ const Admin = () => {
                               <td className="px-4 py-4">
                                 <div className="flex items-center gap-3">
                                   <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#3154A5]/10 text-sm font-bold text-[#3154A5]">
-                                    {member.full_name?.charAt(0)?.toUpperCase() || "M"}
+                                    {member.full_name
+                                      ?.charAt(0)
+                                      ?.toUpperCase() || "M"}
                                   </div>
                                   <div>
                                     <p className="font-semibold text-slate-800">
@@ -1162,7 +2275,9 @@ const Admin = () => {
                                     ) : (
                                       <XCircle className="h-3.5 w-3.5 text-red-500" />
                                     )}
-                                    <span className="text-slate-600">Email</span>
+                                    <span className="text-slate-600">
+                                      Email
+                                    </span>
                                   </p>
                                   <p className="flex items-center gap-1.5">
                                     {member.phone_verified ? (
@@ -1170,7 +2285,9 @@ const Admin = () => {
                                     ) : (
                                       <XCircle className="h-3.5 w-3.5 text-red-500" />
                                     )}
-                                    <span className="text-slate-600">Phone</span>
+                                    <span className="text-slate-600">
+                                      Phone
+                                    </span>
                                   </p>
                                 </div>
                               </td>
@@ -1178,7 +2295,9 @@ const Admin = () => {
                               <td className="px-4 py-4 text-right">
                                 <button
                                   type="button"
-                                  onClick={() => handleMemberDetails(member.id)}
+                                  onClick={() =>
+                                    handleMemberDetails(member.id)
+                                  }
                                   className="inline-flex items-center gap-2 rounded-xl bg-[#3154A5]/[0.07] px-3.5 py-2.5 text-sm font-semibold text-[#3154A5] transition hover:bg-[#3154A5] hover:text-white"
                                 >
                                   <Eye className="h-4 w-4" />
@@ -1202,7 +2321,9 @@ const Admin = () => {
                         <button
                           type="button"
                           disabled={memberPage <= 1}
-                          onClick={() => setMemberPage((page) => page - 1)}
+                          onClick={() =>
+                            setMemberPage((page) => page - 1)
+                          }
                           className="inline-flex items-center gap-1 rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-semibold text-slate-600 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
                         >
                           <ChevronLeft className="h-4 w-4" />
@@ -1215,7 +2336,9 @@ const Admin = () => {
                             memberPage >= pagination.totalPages ||
                             pagination.totalPages === 0
                           }
-                          onClick={() => setMemberPage((page) => page + 1)}
+                          onClick={() =>
+                            setMemberPage((page) => page + 1)
+                          }
                           className="inline-flex items-center gap-1 rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-semibold text-slate-600 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
                         >
                           Next
@@ -1439,7 +2562,7 @@ const Admin = () => {
                               {permissionOptions.map((permission) => {
                                 const Icon = permission.icon;
                                 const checked = accessPermissions.includes(
-                                  permission.key
+                                  permission.key,
                                 );
 
                                 return (
@@ -1523,7 +2646,9 @@ const Admin = () => {
                           ) : (
                             <Save className="h-4 w-4" />
                           )}
-                          {accessSaving ? "Saving access..." : "Save access changes"}
+                          {accessSaving
+                            ? "Saving access..."
+                            : "Save access changes"}
                         </button>
                       </>
                     )}
@@ -1534,6 +2659,196 @@ const Admin = () => {
           </div>
         )}
       </div>
+
+      {removalTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/60 p-4 backdrop-blur-sm"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) {
+              closeRemovalDialog();
+            }
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="remove-leader-title"
+            className="my-auto w-full max-w-lg overflow-hidden rounded-2xl bg-white shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-4 border-b border-red-100 bg-red-50/70 p-5 sm:p-6">
+              <div className="flex items-start gap-3">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-red-100 text-red-600">
+                  <Trash2 className="h-5 w-5" />
+                </div>
+
+                <div>
+                  <h2
+                    id="remove-leader-title"
+                    className="text-lg font-bold text-slate-900"
+                  >
+                    Remove leader from office
+                  </h2>
+                  <p className="mt-1 text-sm leading-5 text-slate-600">
+                    Confirm the leader's identity before ending this
+                    appointment.
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={closeRemovalDialog}
+                disabled={removingId !== null}
+                className="rounded-lg p-2 text-slate-400 transition hover:bg-white hover:text-slate-700 disabled:opacity-40"
+                aria-label="Close removal dialog"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleRemoveLeader} className="p-5 sm:p-6">
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+                <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                  Selected appointment
+                </p>
+
+                <p className="mt-2 font-bold text-[#172B55]">
+                  {removalTarget.full_name}
+                </p>
+
+                <p className="mt-1 break-all text-sm text-slate-600">
+                  {removalTarget.email}
+                </p>
+
+                <p className="mt-2 text-sm font-semibold text-[#762A7D]">
+                  {removalTarget.position_name}
+                </p>
+              </div>
+
+              <div className="mt-5 rounded-xl border border-amber-200 bg-amber-50 p-4">
+                <p className="text-sm font-semibold text-amber-800">
+                  Important
+                </p>
+                <p className="mt-1 text-sm leading-6 text-amber-800/90">
+                  This action will end the leader's current appointment and
+                  preserve it in the leadership records. It will not delete
+                  the member's account or permanently erase the appointment.
+                </p>
+              </div>
+
+              <p className="mt-5 text-sm leading-6 text-slate-600">
+                To confirm, re-enter the following details exactly as shown
+                above. All three fields must match before removal is enabled.
+              </p>
+
+              <div className="mt-5 space-y-4">
+                <div>
+                  <label
+                    htmlFor="remove-leader-name"
+                    className="block text-sm font-semibold text-slate-700"
+                  >
+                    Leader's full name
+                  </label>
+                  <input
+                    id="remove-leader-name"
+                    name="full_name"
+                    type="text"
+                    autoComplete="off"
+                    required
+                    value={removalForm.full_name}
+                    onChange={handleRemovalFormChange}
+                    disabled={removingId !== null}
+                    placeholder="Re-enter the full name"
+                    className={inputClass}
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="remove-leader-email"
+                    className="block text-sm font-semibold text-slate-700"
+                  >
+                    Email address
+                  </label>
+                  <input
+                    id="remove-leader-email"
+                    name="email"
+                    type="email"
+                    autoComplete="off"
+                    required
+                    value={removalForm.email}
+                    onChange={handleRemovalFormChange}
+                    disabled={removingId !== null}
+                    placeholder="Re-enter the email address"
+                    className={inputClass}
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="remove-leader-position"
+                    className="block text-sm font-semibold text-slate-700"
+                  >
+                    Leadership position
+                  </label>
+                  <input
+                    id="remove-leader-position"
+                    name="position_name"
+                    type="text"
+                    autoComplete="off"
+                    required
+                    value={removalForm.position_name}
+                    onChange={handleRemovalFormChange}
+                    disabled={removingId !== null}
+                    placeholder="Re-enter the position"
+                    className={inputClass}
+                  />
+                </div>
+              </div>
+
+              <div className="mt-4 min-h-5">
+                {removalDetailsMatch ? (
+                  <p className="flex items-center gap-2 text-sm font-medium text-green-700">
+                    <CheckCircle2 className="h-4 w-4" />
+                    All details match. Removal is ready to proceed.
+                  </p>
+                ) : (
+                  <p className="text-xs text-slate-500">
+                    The removal button will activate when all three details
+                    match the selected appointment.
+                  </p>
+                )}
+              </div>
+
+              <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+                <button
+                  type="button"
+                  onClick={closeRemovalDialog}
+                  disabled={removingId !== null}
+                  className="inline-flex items-center justify-center rounded-xl border border-slate-200 px-5 py-3 text-sm font-semibold text-slate-600 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+
+                <button
+                  type="submit"
+                  disabled={!removalDetailsMatch || removingId !== null}
+                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-red-600 px-5 py-3 text-sm font-semibold text-white transition hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  {removingId === removalTarget.id ? (
+                    <LoaderCircle className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Trash2 className="h-4 w-4" />
+                  )}
+                  {removingId === removalTarget.id
+                    ? "Removing leader..."
+                    : "Confirm removal"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </section>
   );
 };

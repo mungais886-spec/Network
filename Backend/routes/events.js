@@ -1,4 +1,3 @@
-
 import { Router } from "express";
 import { body, validationResult } from "express-validator";
 import pool from "../db.js";
@@ -47,7 +46,6 @@ const getPosterUrl = (event) => {
   return event.poster_url;
 };
 
-
 const eventSelect = `
   SELECT
     e.id,
@@ -78,7 +76,6 @@ const eventSelect = `
   LEFT JOIN event_rsvps ur
     ON ur.event_id = e.id
     AND ur.member_id = $1
-    AND ur.status = 'confirmed'
 `;
 
 const validateRequest = (req, res) => {
@@ -102,7 +99,6 @@ const validateRequest = (req, res) => {
 /* =========================
    GET ALL EVENTS
 ========================= */
-
 
 router.get("/", async (req, res) => {
   try {
@@ -145,7 +141,6 @@ router.get("/", async (req, res) => {
     });
   }
 });
-
 
 /* =========================
    GET EVENT POSTER
@@ -210,7 +205,6 @@ router.get("/:id/poster", async (req, res) => {
     });
   }
 });
-
 
 /* =========================
    UPLOAD EVENT POSTER
@@ -334,7 +328,6 @@ router.get("/:id", async (req, res) => {
   }
 });
 
-
 /* =========================
    GET EVENT ATTENDANCE
 ========================= */
@@ -372,6 +365,188 @@ router.get("/:id/rsvps", async (req, res) => {
 
     return res.status(500).json({
       message: "Unable to retrieve attendance.",
+    });
+  }
+});
+
+/* =========================
+   REGISTER FOR AN EVENT
+========================= */
+
+router.post("/:id/rsvp", requireAuth, async (req, res) => {
+  let client;
+
+  try {
+    client = await pool.connect();
+    await client.query("BEGIN");
+
+    const eventResult = await client.query(
+      `SELECT
+          id,
+          start_time,
+          end_time,
+          registration_deadline,
+          capacity
+       FROM events
+       WHERE id = $1
+         AND is_published = TRUE
+       FOR UPDATE`,
+      [req.params.id]
+    );
+
+    if (eventResult.rows.length === 0) {
+      await client.query("ROLLBACK");
+
+      return res.status(404).json({
+        message: "Event not found.",
+      });
+    }
+
+    const event = eventResult.rows[0];
+    const now = new Date();
+
+    if (new Date(event.start_time) <= now) {
+      await client.query("ROLLBACK");
+
+      return res.status(400).json({
+        message: "Registration for this event is closed.",
+      });
+    }
+
+    if (
+      event.registration_deadline &&
+      new Date(event.registration_deadline) < now
+    ) {
+      await client.query("ROLLBACK");
+
+      return res.status(400).json({
+        message: "The registration deadline for this event has passed.",
+      });
+    }
+
+    const memberId = req.session.member.id;
+
+    const existingResult = await client.query(
+      `SELECT status
+       FROM event_rsvps
+       WHERE event_id = $1
+         AND member_id = $2`,
+      [req.params.id, memberId]
+    );
+
+    if (existingResult.rows[0]?.status === "confirmed") {
+      await client.query("ROLLBACK");
+
+      return res.status(409).json({
+        message: "You are already registered for this event.",
+      });
+    }
+
+    const attendanceResult = await client.query(
+      `SELECT COUNT(*)::int AS attendance_count
+       FROM event_rsvps
+       WHERE event_id = $1
+         AND status = 'confirmed'`,
+      [req.params.id]
+    );
+
+    const attendanceCount = attendanceResult.rows[0].attendance_count;
+
+    if (
+      event.capacity !== null &&
+      attendanceCount >= event.capacity
+    ) {
+      await client.query("ROLLBACK");
+
+      return res.status(409).json({
+        message: "This event has reached its registration capacity.",
+      });
+    }
+
+    const rsvpResult = await client.query(
+      `INSERT INTO event_rsvps (
+         event_id,
+         member_id,
+         status
+       )
+       VALUES ($1, $2, 'confirmed')
+       ON CONFLICT (event_id, member_id)
+       DO UPDATE SET
+         status = 'confirmed',
+         updated_at = NOW()
+       RETURNING id, event_id, member_id, status, created_at, updated_at`,
+      [req.params.id, memberId]
+    );
+
+    await client.query("COMMIT");
+
+    return res.status(201).json({
+      success: true,
+      message: "You have successfully registered for this event.",
+      rsvp: rsvpResult.rows[0],
+      attendance_count: attendanceCount + 1,
+      capacity: event.capacity,
+    });
+  } catch (error) {
+    if (client) {
+      await client.query("ROLLBACK").catch(() => {});
+    }
+
+    if (handleInvalidId(error, res)) return;
+
+    console.error("Event RSVP error:", error.message);
+
+    return res.status(500).json({
+      message: "Unable to register for this event.",
+    });
+  } finally {
+    client?.release();
+  }
+});
+
+/* =========================
+   CANCEL EVENT REGISTRATION
+========================= */
+
+router.delete("/:id/rsvp", requireAuth, async (req, res) => {
+  try {
+    const result = await pool.query(
+      `UPDATE event_rsvps
+       SET status = 'cancelled',
+           updated_at = NOW()
+       WHERE event_id = $1
+         AND member_id = $2
+         AND status = 'confirmed'
+       RETURNING id`,
+      [req.params.id, req.session.member.id]
+    );
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({
+        message: "You do not have an active registration for this event.",
+      });
+    }
+
+    const attendanceResult = await pool.query(
+      `SELECT COUNT(*)::int AS attendance_count
+       FROM event_rsvps
+       WHERE event_id = $1
+         AND status = 'confirmed'`,
+      [req.params.id]
+    );
+
+    return res.json({
+      success: true,
+      message: "Your event registration has been cancelled.",
+      attendance_count: attendanceResult.rows[0].attendance_count,
+    });
+  } catch (error) {
+    if (handleInvalidId(error, res)) return;
+
+    console.error("Cancel event RSVP error:", error.message);
+
+    return res.status(500).json({
+      message: "Unable to cancel your event registration.",
     });
   }
 });
@@ -616,6 +791,7 @@ router.post(
     }
   }
 );
+
 
 /* =========================
    UPDATE EVENT

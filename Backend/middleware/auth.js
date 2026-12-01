@@ -77,11 +77,17 @@ export function requirePermission(permissionKey) {
 
       const { role } = memberResult.rows[0];
 
-      if (role === "admin") {
+      if (permissionKey === "leadership.manage" && role !== "admin") {
+        return res.status(403).json({
+          message: "Administrator access is required for leadership management.",
+        });
+      }
+
+      if (role === "admin" && permissionKey !== "leadership.manage") {
         return next();
       }
 
-      if (role !== "leader") {
+      if (role !== "admin" && role !== "leader") {
         return res.status(403).json({
           message: "You do not have permission to perform this action.",
         });

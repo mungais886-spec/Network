@@ -33,6 +33,7 @@ import { Mission } from "../Components/Mission";
 import { Devotional } from "../Components/Devotional";
 import Events from "./Events";
 import Welcome from "./Identity";
+import Leardership from "./Leardership";
 
 const headlineLines = [
   { words: ["Making", "Disciples."], accent: false },
@@ -250,6 +251,10 @@ const Home = () => {
 
       <section id="welcome" className="scroll-mt-24">
         <Welcome />
+      </section>
+
+       <section id="leader" className="scroll-mt-24">
+        <Leardership />
       </section>
 
       <section id="mission" className="scroll-mt-24">

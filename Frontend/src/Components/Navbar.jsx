@@ -34,10 +34,12 @@ const Navbar = () => {
     { id: 3, name: "About", to: "/about" },
     { id: 4, name: "Contact", to: "/contact" },
     { id: 5, name: "Leaders", to: "/learders" },
+  
   ];
 
 const homeSections = [
   { name: "Welcome", id: "welcome", icon: HomeIcon },
+    {name: "Leaders", id: "leader",icon: Users},
   { name: "Our Mission", id: "mission", icon: Target },
   { name: "What We Do", id: "what-we-do", icon: HeartHandshake },
   { name: "Devotional", id: "devotional", icon: BookOpen },
@@ -45,6 +47,7 @@ const homeSections = [
   { name: "Latest Sermons", id: "sermons", icon: Play },
   { name: "Join Fellowship", id: "join", icon: Users },
   { name: "Contact", id: "contact", icon: Mail },
+
 ];
 
   const closeMenu = () => {
