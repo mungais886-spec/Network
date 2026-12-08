@@ -11,7 +11,8 @@ import authRoutes from "./routes/auth.js";
 import memberRoutes from "./routes/member.js";
 import eventRoutes from "./routes/events.js";
 import adminPermissionRoutes from "./routes/adminPermissions.js";
-
+import financeRoutes from "./routes/finance.js";
+import requisitionRoutes from "./routes/requisitions.js";
 const app = express();
 
 const PORT = process.env.PORT || 3000;
@@ -60,6 +61,9 @@ app.use("/api/events", eventRoutes);
 app.use("/api/admin/permissions", adminPermissionRoutes);
 app.use("/api/leadership", leadershipRoutes);
 app.use("/api/leadership", leadershipAppointmentRoutes);
+app.use("/api/finance", financeRoutes);
+app.use("/api/requisitions", requisitionRoutes);
+
 app.get("/", (req, res) => {
   res.send("Welcome to the church website backend");
 });

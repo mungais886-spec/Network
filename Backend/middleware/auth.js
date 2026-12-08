@@ -36,7 +36,7 @@ export async function requireAdmin(req, res, next) {
       });
     }
 
-    next();
+    return next();
   } catch (error) {
     console.error("Authorization error:", error.message);
 
@@ -77,17 +77,37 @@ export function requirePermission(permissionKey) {
 
       const { role } = memberResult.rows[0];
 
-      if (permissionKey === "leadership.manage" && role !== "admin") {
-        return res.status(403).json({
-          message: "Administrator access is required for leadership management.",
-        });
-      }
+      if (role === "admin") {
+        if (permissionKey === "leadership.manage") {
+          return next();
+        }
 
-      if (role === "admin" && permissionKey !== "leadership.manage") {
         return next();
       }
 
-      if (role !== "admin" && role !== "leader") {
+      if (permissionKey === "leadership.manage") {
+        return res.status(403).json({
+          message:
+            "Administrator access is required for leadership management.",
+        });
+      }
+
+      if (
+        permissionKey === "requisitions.create" ||
+        permissionKey === "requisitions.view"
+      ) {
+        if (role !== "leader") {
+          return res.status(403).json({
+            message: "Leadership access is required for requisitions.",
+          });
+        }
+      } else if (permissionKey === "finance.manage") {
+        if (!["member", "leader"].includes(role)) {
+          return res.status(403).json({
+            message: "Your account role cannot access finance management.",
+          });
+        }
+      } else if (role !== "leader") {
         return res.status(403).json({
           message: "You do not have permission to perform this action.",
         });
