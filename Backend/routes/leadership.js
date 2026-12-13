@@ -1,8 +1,7 @@
-
 import { Router } from "express";
 import multer from "multer";
 import pool from "../db.js";
-import { requirePermission } from "../middleware/auth.js";
+import { requireAuth, requirePermission } from "../middleware/auth.js";
 
 const router = Router();
 
@@ -90,6 +89,74 @@ router.get("/positions", async (req, res) => {
 
     return res.status(500).json({
       message: "Unable to retrieve leadership positions.",
+    });
+  }
+});
+
+router.get("/my-dashboard", requireAuth, async (req, res) => {
+  try {
+    const result = await pool.query(
+      `SELECT
+         la.id AS appointment_id,
+         la.member_id,
+         la.approval_status,
+         la.appointed_at,
+         la.responsibilities_snapshot AS responsibilities,
+         lp.id AS position_id,
+         lp.position_key,
+         lp.position_name,
+         sy.id AS spiritual_year_id,
+         sy.year_name,
+         sy.start_date,
+         sy.end_date
+       FROM leadership_appointments la
+       JOIN leadership_positions lp
+         ON lp.id = la.position_id
+       JOIN spiritual_years sy
+         ON sy.id = la.spiritual_year_id
+       WHERE la.member_id = $1
+         AND la.approval_status = 'approved'
+         AND la.ended_at IS NULL
+         AND sy.status = 'active'
+       ORDER BY la.appointed_at DESC
+       LIMIT 1`,
+      [req.session.member.id]
+    );
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({
+        message:
+          "You do not have an approved appointment in the active spiritual year.",
+      });
+    }
+
+    const appointment = result.rows[0];
+
+    return res.json({
+      leadership: {
+        appointment_id: appointment.appointment_id,
+        member_id: appointment.member_id,
+        approval_status: appointment.approval_status,
+        appointed_at: appointment.appointed_at,
+        position: {
+          id: appointment.position_id,
+          key: appointment.position_key,
+          name: appointment.position_name,
+          responsibilities: appointment.responsibilities,
+        },
+        spiritual_year: {
+          id: appointment.spiritual_year_id,
+          name: appointment.year_name,
+          start_date: appointment.start_date,
+          end_date: appointment.end_date,
+        },
+      },
+    });
+  } catch (error) {
+    console.error("Leader dashboard error:", error.message);
+
+    return res.status(500).json({
+      message: "Unable to retrieve your leadership dashboard.",
     });
   }
 });

@@ -247,8 +247,7 @@ const Home = () => {
         </motion.div>
 
         <div className="absolute bottom-0 left-0 h-1 w-full bg-[#762A7D]" />
-      </section>
-
+      </section>  
       <section id="welcome" className="scroll-mt-24">
         <Welcome />
       </section>

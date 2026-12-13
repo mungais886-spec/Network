@@ -12,20 +12,30 @@ import memberRoutes from "./routes/member.js";
 import eventRoutes from "./routes/events.js";
 import adminPermissionRoutes from "./routes/adminPermissions.js";
 import financeRoutes from "./routes/finance.js";
+import treasurerRoutes from "./routes/treasurer.js";
 import requisitionRoutes from "./routes/requisitions.js";
-const app = express();
 
-const PORT = process.env.PORT || 3000;
+const app = express();
 
 if (!process.env.SESSION_SECRET) {
   throw new Error("SESSION_SECRET is missing from .env");
 }
 
+const PORT = process.env.PORT || 3000;
+
+
 const PgSession = connectPgSimple(session);
+
+
+const allowedOrigins = [
+  "http://localhost:5173",
+  "http://127.0.0.1:5173",
+  "http://192.168.150.169:5173",
+];
 
 app.use(
   cors({
-    origin: "http://localhost:5173",
+    origin: allowedOrigins,
     credentials: true,
   })
 );
@@ -63,6 +73,7 @@ app.use("/api/leadership", leadershipRoutes);
 app.use("/api/leadership", leadershipAppointmentRoutes);
 app.use("/api/finance", financeRoutes);
 app.use("/api/requisitions", requisitionRoutes);
+app.use("/api/treasurer", treasurerRoutes);
 
 app.get("/", (req, res) => {
   res.send("Welcome to the church website backend");
@@ -92,6 +103,8 @@ app.get("/api/db-test", async (req, res) => {
   }
 });
 
-app.listen(PORT, () => {
-  console.log(`The server is running at port ${PORT}`);
+app.listen(PORT, "0.0.0.0", () => {
+  console.log(`Server running at http://localhost:${PORT}`);
+  console.log(`Network access: http://192.168.150.169:${PORT}`);
+  console.log(`API: http://192.168.150.169:${PORT}/api`);
 });

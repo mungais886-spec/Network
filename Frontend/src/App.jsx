@@ -1,4 +1,3 @@
-
 import { Routes, Route } from "react-router-dom";
 
 import MainLayout from "./Components/MainLayout";
@@ -22,6 +21,15 @@ import { Devotional } from "./Components/Devotional";
 import ProtectedRoute from "./Components/ProtectedRoute";
 import Welcome from "./Pages/Identity";
 
+import FinanceShell from "./Pages/Finance/FinanceShell";
+import FinanceDashboard from "./Pages/Finance/FinanceDashboard";
+import FinanceTransactions from "./Pages/Finance/FinanceTransactions";
+import FinanceCategories from "./Pages/Finance/FinanceCategories";
+import FinanceAudit from "./Pages/Finance/FinanceAudit";
+import FinanceReports from "./Pages/Finance/FinanceReports";
+import FinanceRequisitions from "./Pages/Finance/FinanceRequisitions";
+import TreasurerManager from "./Pages/Finance/TreasurerManager";
+import LeadershipDashboard from "./Pages/LeadershipDashboard";
 function App() {
   return (
     <Routes>
@@ -41,6 +49,14 @@ function App() {
 
         <Route element={<ProtectedRoute />}>
           <Route path="/profile" element={<Profile />} />
+          <Route
+            path="/leader"
+            element={
+              <ProtectedRoute>
+                <LeadershipDashboard />
+              </ProtectedRoute>
+            }
+          />
         </Route>
       </Route>
 
@@ -63,6 +79,16 @@ function App() {
           </AdminRoute>
         }
       />
+
+      <Route path="/finance" element={<FinanceShell />}>
+        <Route index element={<FinanceDashboard />} />
+        <Route path="transactions" element={<FinanceTransactions />} />
+        <Route path="reports" element={<FinanceReports />} />
+        <Route path="requisitions" element={<FinanceRequisitions />} />
+        <Route path="categories" element={<FinanceCategories />} />
+        <Route path="audit" element={<FinanceAudit />} />
+        <Route path="treasurer" element={<TreasurerManager />} />
+      </Route>
     </Routes>
   );
 }

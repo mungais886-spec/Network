@@ -1,82 +1,70 @@
-BEGIN;
-
 INSERT INTO permissions (permission_key)
-SELECT key FROM (VALUES
-  ('finance.manage'),
-  ('requisitions.view'),
-  ('requisitions.create')
-) AS v(key)
-WHERE NOT EXISTS (
-  SELECT 1 FROM permissions p WHERE p.permission_key = v.key
-);
+VALUES ('finance.manage'), ('requisitions.create'), ('requisitions.view')
+ON CONFLICT (permission_key) DO NOTHING;
 
-CREATE TABLE IF NOT EXISTS finance_categories (
-  id SERIAL PRIMARY KEY,
-  name VARCHAR(100) NOT NULL UNIQUE,
-  kind VARCHAR(10) NOT NULL CHECK (kind IN ('income', 'expense')),
-  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
+ALTER TABLE requisitions
+  DROP CONSTRAINT IF EXISTS requisitions_status_check;
 
-CREATE TABLE IF NOT EXISTS finance_transactions (
-  id SERIAL PRIMARY KEY,
-  kind VARCHAR(10) NOT NULL CHECK (kind IN ('income', 'expense')),
-  category_id INTEGER NOT NULL REFERENCES finance_categories(id),
-  amount NUMERIC(12, 2) NOT NULL CHECK (amount > 0),
-  description TEXT,
-  reference VARCHAR(100),
-  transaction_date DATE NOT NULL DEFAULT CURRENT_DATE,
-  requisition_id INTEGER,
-  recorded_by INTEGER NOT NULL REFERENCES members(id),
-  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
+ALTER TABLE requisitions
+  ADD CONSTRAINT requisitions_status_check
+  CHECK (status IN ('pending', 'approved', 'rejected', 'paid', 'cancelled'));
 
-CREATE TABLE IF NOT EXISTS requisitions (
-  id SERIAL PRIMARY KEY,
-  requester_id INTEGER NOT NULL REFERENCES members(id),
-  category_id INTEGER NOT NULL REFERENCES finance_categories(id),
-  title VARCHAR(200) NOT NULL,
-  description TEXT,
-  amount NUMERIC(12, 2) NOT NULL CHECK (amount > 0),
-  needed_by DATE,
-  status VARCHAR(20) NOT NULL DEFAULT 'pending'
-    CHECK (status IN ('pending', 'approved', 'rejected', 'disbursed', 'cancelled')),
-  reviewed_by INTEGER REFERENCES members(id),
-  reviewed_at TIMESTAMPTZ,
-  review_note TEXT,
-  disbursed_by INTEGER REFERENCES members(id),
-  disbursed_at TIMESTAMPTZ,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
+CREATE UNIQUE INDEX IF NOT EXISTS finance_transactions_requisition_unique
+  ON finance_transactions (requisition_id)
+  WHERE requisition_id IS NOT NULL;
 
-ALTER TABLE finance_transactions
-  ADD CONSTRAINT finance_transactions_requisition_fk
-  FOREIGN KEY (requisition_id) REFERENCES requisitions(id);
+CREATE INDEX IF NOT EXISTS finance_transactions_date_idx
+  ON finance_transactions (transaction_date DESC, id DESC);
 
-CREATE TABLE IF NOT EXISTS finance_audit_logs (
-  id SERIAL PRIMARY KEY,
-  actor_id INTEGER NOT NULL REFERENCES members(id),
-  entity_type VARCHAR(50) NOT NULL,
-  entity_id INTEGER NOT NULL,
-  action VARCHAR(50) NOT NULL,
-  previous_values JSONB,
-  new_values JSONB,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
+CREATE INDEX IF NOT EXISTS finance_audit_logs_entity_idx
+  ON finance_audit_logs (entity_type, entity_id, created_at DESC);
 
-CREATE INDEX IF NOT EXISTS idx_requisitions_requester ON requisitions (requester_id);
-CREATE INDEX IF NOT EXISTS idx_requisitions_status ON requisitions (status);
-CREATE INDEX IF NOT EXISTS idx_finance_transactions_date ON finance_transactions (transaction_date DESC);
+CREATE OR REPLACE FUNCTION enforce_treasurer_is_leader()
+RETURNS trigger AS $$
+BEGIN
+  IF EXISTS (
+       SELECT 1 FROM permissions
+       WHERE id = NEW.permission_id
+         AND permission_key = 'finance.manage'
+     )
+     AND NOT EXISTS (
+       SELECT 1 FROM members
+       WHERE id = NEW.member_id
+         AND role = 'leader'
+     ) THEN
+    RAISE EXCEPTION 'finance.manage can only be granted to a leader';
+  END IF;
 
-INSERT INTO finance_categories (name, kind) VALUES
-  ('Tithes', 'income'),
-  ('Offerings', 'income'),
-  ('Donations', 'income'),
-  ('Events', 'expense'),
-  ('Outreach', 'expense'),
-  ('Equipment', 'expense'),
-  ('Welfare', 'expense'),
-  ('Administration', 'expense')
-ON CONFLICT (name) DO NOTHING;
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
 
-COMMIT;
+DROP TRIGGER IF EXISTS member_permissions_treasurer_leader
+  ON member_permissions;
+
+CREATE TRIGGER member_permissions_treasurer_leader
+  BEFORE INSERT OR UPDATE ON member_permissions
+  FOR EACH ROW
+  EXECUTE FUNCTION enforce_treasurer_is_leader();
+
+CREATE OR REPLACE FUNCTION drop_finance_permission_on_demotion()
+RETURNS trigger AS $$
+BEGIN
+  DELETE FROM member_permissions
+  WHERE member_id = NEW.id
+    AND permission_id = (
+      SELECT id FROM permissions WHERE permission_key = 'finance.manage'
+    );
+
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS members_drop_treasurer_on_demotion
+  ON members;
+
+CREATE TRIGGER members_drop_treasurer_on_demotion
+  AFTER UPDATE OF role ON members
+  FOR EACH ROW
+  WHEN (OLD.role = 'leader' AND NEW.role <> 'leader')
+  EXECUTE FUNCTION drop_finance_permission_on_demotion();
