@@ -10,6 +10,10 @@ const router = Router();
 const allowedPermissions = [
   "events.manage",
   "devotionals.manage",
+  "leadership.manage",
+  "finance.manage",
+  "requisitions.create",
+  "requisitions.view",
 ];
 
 const upload = multer({
@@ -624,6 +628,173 @@ router.get("/admin/:id", requireAdmin, async (req, res) => {
     return res.status(500).json({
       message: "Unable to retrieve member details.",
     });
+  }
+});
+
+router.delete("/admin/:id", requireAdmin, async (req, res) => {
+  if (!/^\d+$/.test(req.params.id)) {
+    return res.status(400).json({
+      message: "Invalid member ID.",
+    });
+  }
+
+  if (Number(req.params.id) === Number(req.session.member.id)) {
+    return res.status(403).json({
+      message: "You cannot delete your own administrator account.",
+    });
+  }
+
+  let client;
+
+  try {
+    client = await pool.connect();
+    await client.query("BEGIN");
+
+    const memberResult = await client.query(
+      `SELECT id, full_name, email, role
+       FROM members
+       WHERE id = $1
+       FOR UPDATE`,
+      [req.params.id]
+    );
+
+    if (memberResult.rows.length === 0) {
+      await client.query("ROLLBACK");
+
+      return res.status(404).json({
+        message: "Member not found.",
+      });
+    }
+
+    const member = memberResult.rows[0];
+
+    if (member.role === "admin") {
+      await client.query("ROLLBACK");
+
+      return res.status(403).json({
+        message: "Administrator accounts cannot be deleted through this endpoint.",
+      });
+    }
+
+    const referencesResult = await client.query(
+      `SELECT
+         (SELECT COUNT(*)::int
+          FROM finance_transactions
+          WHERE recorded_by = $1) AS finance_transactions,
+
+         (SELECT COUNT(*)::int
+          FROM finance_treasurer_assignments
+          WHERE member_id = $1) AS treasurer_assignments,
+
+         (SELECT COUNT(*)::int
+          FROM finance_treasurer_assignments
+          WHERE assigned_by = $1) AS treasurer_assignments_created,
+
+         (SELECT COUNT(*)::int
+          FROM leadership_appointments
+          WHERE member_id = $1) AS leadership_appointments,
+
+         (SELECT COUNT(*)::int
+          FROM requisitions
+          WHERE requested_by = $1) AS requisitions`,
+      [member.id]
+    );
+
+    const references = referencesResult.rows[0];
+
+    const protectedRecords = [];
+
+    if (references.finance_transactions > 0) {
+      protectedRecords.push("financial transactions");
+    }
+
+    if (
+      references.treasurer_assignments > 0 ||
+      references.treasurer_assignments_created > 0
+    ) {
+      protectedRecords.push("treasurer assignment records");
+    }
+
+    if (references.leadership_appointments > 0) {
+      protectedRecords.push("leadership appointment history");
+    }
+
+    if (references.requisitions > 0) {
+      protectedRecords.push("financial requisitions");
+    }
+
+    if (protectedRecords.length > 0) {
+      await client.query("ROLLBACK");
+
+      return res.status(409).json({
+        message:
+          "This account cannot be deleted because it is linked to protected records.",
+        protected_records: protectedRecords,
+      });
+    }
+
+    await client.query(
+      `UPDATE finance_audit_logs
+       SET user_id = NULL
+       WHERE user_id = $1`,
+      [member.id]
+    );
+
+    await client.query(
+      `UPDATE finance_treasurer_assignments
+       SET ended_by = NULL
+       WHERE ended_by = $1`,
+      [member.id]
+    );
+
+    await client.query(
+      `UPDATE requisitions
+       SET reviewed_by = NULL
+       WHERE reviewed_by = $1`,
+      [member.id]
+    );
+
+    const deleteResult = await client.query(
+      `DELETE FROM members
+       WHERE id = $1
+       RETURNING id, full_name, email`,
+      [member.id]
+    );
+
+    if (deleteResult.rows.length === 0) {
+      await client.query("ROLLBACK");
+
+      return res.status(404).json({
+        message: "Member not found.",
+      });
+    }
+
+    await client.query("COMMIT");
+
+    return res.json({
+      success: true,
+      message: `${member.full_name}'s account has been permanently deleted.`,
+      member: deleteResult.rows[0],
+    });
+  } catch (error) {
+    if (client) {
+      await client.query("ROLLBACK").catch(() => {});
+    }
+
+    if (error.code === "23503") {
+      return res.status(409).json({
+        message:
+          "This account is still linked to records that prevent deletion. The existing records have been preserved.",
+      });
+    }
+
+    console.error("Member deletion error:", error.message);
+
+    return res.status(500).json({
+      message: "Unable to delete this member account.",
+    });
+  } finally {
+    client?.release();
   }
 });
 

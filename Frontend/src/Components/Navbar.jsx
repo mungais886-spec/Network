@@ -1,3 +1,4 @@
+
 import React, { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
@@ -17,6 +18,7 @@ import {
   Play,
   Users,
   Wallet,
+  Crown,
 } from "lucide-react";
 import logo from "../assets/Logo.jpeg";
 import { useAuth } from "../Context/AuthContext";
@@ -38,10 +40,12 @@ const Navbar = () => {
   const canAccessFinance =
     user?.role === "admin" ||
     (user?.role === "leader" &&
-      (!Array.isArray(user.permissions) ||
-        financePermissions.some((permission) =>
-          user.permissions.includes(permission),
-        )));
+      Array.isArray(user.permissions) &&
+      financePermissions.some((permission) =>
+        user.permissions.includes(permission),
+      ));
+
+  const canAccessLeader = user?.role === "leader";
 
   const navLinks = [
     { id: 2, name: "Events", to: "/events" },
@@ -200,6 +204,7 @@ const Navbar = () => {
                   <li key={link.id}>
                     <Link
                       to={link.to}
+                      onClick={closeMenu}
                       className={`relative flex items-center rounded-lg px-4 py-2.5 text-[13px] font-semibold transition-all duration-200 ${
                         isActive(link.to)
                           ? "bg-white/10 text-[#5BC0E3]"
@@ -249,6 +254,25 @@ const Navbar = () => {
                     <UserRound size={16} />
                     <span className="hidden xl:inline">Profile</span>
                   </button>
+
+                  {canAccessLeader && (
+                    <button
+                      onClick={() => navigateTo("/leader")}
+                      title="Leader Dashboard"
+                      className={`group flex items-center gap-2 rounded-lg border px-3 py-2.5 text-sm font-semibold transition ${
+                        isActive("/leader")
+                          ? "border-[#D9A5E0] bg-[#762A7D] text-white"
+                          : "border-white/15 bg-white/10 text-white hover:border-[#D9A5E0]/60 hover:bg-[#762A7D]"
+                      }`}
+                    >
+                      <Crown
+                        size={16}
+                        className="text-[#E5B9EB] transition-transform group-hover:rotate-[-8deg]"
+                      />
+                      <span className="hidden xl:inline">Leader Dashboard</span>
+                      <span className="xl:hidden">Leader</span>
+                    </button>
+                  )}
 
                   {canAccessFinance && (
                     <button
@@ -422,6 +446,21 @@ const Navbar = () => {
                       <UserRound size={16} />
                       My Profile
                     </button>
+
+                    {canAccessLeader && (
+                      <button
+                        onClick={() => navigateTo("/leader")}
+                        className={`flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-xs font-semibold transition ${
+                          isActive("/leader")
+                            ? "border-[#D9A5E0] bg-[#762A7D] text-white"
+                            : "border-white/10 bg-white/10 text-white hover:border-[#D9A5E0]/50 hover:bg-[#762A7D]"
+                        }`}
+                      >
+                        <Crown size={16} className="text-[#E5B9EB]" />
+                        Leader Dashboard
+                        <ArrowUpRight size={14} className="ml-auto" />
+                      </button>
+                    )}
 
                     {canAccessFinance && (
                       <button

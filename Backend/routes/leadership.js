@@ -38,6 +38,37 @@ const isValidDate = (value) => {
 
 const isId = (value) => /^[1-9]\d*$/.test(String(value));
 
+const requireActiveLeader = async (req, res, next) => {
+  try {
+    const result = await pool.query(
+      `SELECT 1
+       FROM leadership_appointments la
+       INNER JOIN spiritual_years sy
+         ON sy.id = la.spiritual_year_id
+       WHERE la.member_id = $1
+         AND la.approval_status = 'approved'
+         AND la.ended_at IS NULL
+         AND sy.status = 'active'
+       LIMIT 1`,
+      [req.session.member.id]
+    );
+
+    if (result.rows.length === 0) {
+      return res.status(403).json({
+        message: "Only approved active leaders can access member records.",
+      });
+    }
+
+    return next();
+  } catch (error) {
+    console.error("Active leader verification error:", error.message);
+
+    return res.status(500).json({
+      message: "Unable to verify leadership access.",
+    });
+  }
+};
+
 const writeAudit = async (
   client,
   actorId,
@@ -92,6 +123,34 @@ router.get("/positions", async (req, res) => {
     });
   }
 });
+
+router.get(
+  "/members",
+  requireAuth,
+  requireActiveLeader,
+  async (req, res) => {
+    try {
+      const result = await pool.query(
+        `SELECT
+           full_name,
+           phone
+         FROM members
+         ORDER BY full_name ASC`
+      );
+
+      return res.json({
+        members: result.rows,
+        total: result.rows.length,
+      });
+    } catch (error) {
+      console.error("Leader members list error:", error.message);
+
+      return res.status(500).json({
+        message: "Unable to retrieve members.",
+      });
+    }
+  }
+);
 
 router.get("/my-dashboard", requireAuth, async (req, res) => {
   try {

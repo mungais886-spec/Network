@@ -6,6 +6,68 @@ import multer from "multer";
 
 const router = Router();
 
+const requireActiveLeader = async (req, res, next) => {
+  try {
+    const result = await pool.query(
+      `SELECT 1
+       FROM leadership_appointments la
+       INNER JOIN spiritual_years sy
+         ON sy.id = la.spiritual_year_id
+       WHERE la.member_id = $1
+         AND la.approval_status = 'approved'
+         AND la.ended_at IS NULL
+         AND sy.status = 'active'
+       LIMIT 1`,
+      [req.session.member.id]
+    );
+
+    if (result.rows.length === 0) {
+      return res.status(403).json({
+        message: "Only approved active leaders can view event registrations.",
+      });
+    }
+
+    return next();
+  } catch (error) {
+    console.error("Event leader verification error:", error.message);
+
+    return res.status(500).json({
+      message: "Unable to verify leadership access.",
+    });
+  }
+};
+
+
+const requireLeaderOrAdmin = async (req, res, next) => {
+  try {
+    const result = await pool.query(
+      `SELECT role
+       FROM members
+       WHERE id = $1`,
+      [req.session.member.id]
+    );
+
+    if (result.rows.length === 0) {
+      return res.status(401).json({
+        message: "Your account could not be verified.",
+      });
+    }
+
+    if (result.rows[0].role === "admin") {
+      return next();
+    }
+
+    return requireActiveLeader(req, res, next);
+  } catch (error) {
+    console.error("Event access verification error:", error.message);
+
+    return res.status(500).json({
+      message: "Unable to verify event registration access.",
+    });
+  }
+};
+
+
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: {
@@ -601,78 +663,65 @@ router.get("/:id/comments", async (req, res) => {
 });
 
 /* =========================
-   POST EVENT COMMENT
+   GET EVENT REGISTRATIONS
 ========================= */
-
-router.post(
-  "/:id/comments",
+router.get(
+  "/:id/registrations",
   requireAuth,
-  [
-    body("comment")
-      .isString()
-      .withMessage("Comment must be text.")
-      .bail()
-      .trim()
-      .isLength({ min: 1, max: 1000 })
-      .withMessage("Comment must contain between 1 and 1000 characters."),
-  ],
+  requireLeaderOrAdmin,
   async (req, res) => {
-    if (!validateRequest(req, res)) return;
-
     try {
       const eventResult = await pool.query(
-        `SELECT id
+        `SELECT id, title
          FROM events
          WHERE id = $1
-           AND is_published = TRUE
-           AND COALESCE(end_time, start_time) < NOW()`,
-        [req.params.id]
+           AND (
+             is_published = TRUE
+             OR EXISTS (
+               SELECT 1
+               FROM members
+               WHERE id = $2
+                 AND role = 'admin'
+             )
+           )`,
+        [req.params.id, req.session.member.id]
       );
 
       if (eventResult.rows.length === 0) {
-        return res.status(400).json({
-          message: "Comments are only available for past events.",
+        return res.status(404).json({
+          message: "Event not found.",
         });
       }
 
       const result = await pool.query(
-        `INSERT INTO event_comments (
-          event_id,
-          member_id,
-          comment
-        )
-        VALUES ($1, $2, $3)
-        RETURNING id, event_id, member_id, comment, created_at`,
-        [
-          req.params.id,
-          req.session.member.id,
-          req.body.comment.trim(),
-        ]
+        `SELECT
+           m.full_name,
+           m.phone
+         FROM event_rsvps r
+         INNER JOIN members m
+           ON m.id = r.member_id
+         WHERE r.event_id = $1
+           AND r.status = 'confirmed'
+         ORDER BY m.full_name ASC`,
+        [req.params.id]
       );
 
-      return res.status(201).json({
-        success: true,
-        message: "Comment posted successfully.",
-        comment: {
-          ...result.rows[0],
-          full_name: req.session.member.full_name,
-        },
+      return res.json({
+        event: eventResult.rows[0],
+        registrations: result.rows,
+        total: result.rows.length,
       });
     } catch (error) {
       if (handleInvalidId(error, res)) return;
 
-      console.error("Post comment error:", error.message);
+      console.error("Event registrations error:", error.message);
 
       return res.status(500).json({
-        message: "Unable to post your comment.",
+        message: "Unable to retrieve event registrations.",
       });
     }
   }
 );
-
-/* =========================
-   CREATE EVENT
-========================= */
 
 router.post(
   "/",
@@ -793,9 +842,6 @@ router.post(
 );
 
 
-/* =========================
-   UPDATE EVENT
-========================= */
 
 router.put(
   "/:id",
@@ -946,9 +992,7 @@ router.put(
   }
 );
 
-/* =========================
-   DELETE EVENT
-========================= */
+
 
 router.delete("/:id", requirePermission("events.manage"), async (req, res) => {
   try {
@@ -981,9 +1025,7 @@ router.delete("/:id", requirePermission("events.manage"), async (req, res) => {
   }
 });
 
-/* =========================
-   PUBLISH EVENT
-========================= */
+
 
 router.patch("/:id/publish", requirePermission("events.manage"), async (req, res) => {
   try {
@@ -1018,9 +1060,7 @@ router.patch("/:id/publish", requirePermission("events.manage"), async (req, res
   }
 });
 
-/* =========================
-   UNPUBLISH EVENT
-========================= */
+
 
 router.patch("/:id/unpublish", requirePermission("events.manage"), async (req, res) => {
   try {

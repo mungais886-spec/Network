@@ -36,6 +36,7 @@ import {
   CalendarPlus,
   CalendarClock,
   Check,
+  ReceiptText,
 } from "lucide-react";
 import { apiRequest } from "../Services/Api.js";
 import { useAuth } from "../Context/AuthContext";
@@ -84,6 +85,13 @@ const permissionOptions = [
       "Manage spiritual years, appointments, approvals and leadership photographs.",
     icon: Crown,
   },
+
+    {
+    key: "requisitions.create",
+    title: "Requisition submission",
+    description: "Submit financial requisitions for review by the Treasurer.",
+    icon: ReceiptText,
+  },
 ];
 
 const Admin = () => {
@@ -99,6 +107,10 @@ const Admin = () => {
   const [busy, setBusy] = useState(false);
   const [deletingId, setDeletingId] = useState(null);
   const [publishingId, setPublishingId] = useState(null);
+  const [registrationView, setRegistrationView] = useState(null);
+  const [registrationsLoading, setRegistrationsLoading] = useState(false);
+  const [registrationsError, setRegistrationsError] = useState("");
+  const [deletingMemberId, setDeletingMemberId] = useState(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [message, setMessage] = useState({ type: "", text: "" });
 
@@ -230,6 +242,27 @@ const Admin = () => {
 
   const refreshEvents = () => {
     setRefreshKey((prev) => prev + 1);
+  };
+
+  const handleViewRegistrations = async (event) => {
+    setRegistrationView({ event, registrations: [], total: 0 });
+    setRegistrationsLoading(true);
+    setRegistrationsError("");
+
+    try {
+      const response = await apiRequest(`/events/${event.id}/registrations`);
+      setRegistrationView({
+        event: response.event || event,
+        registrations: response.registrations || [],
+        total: response.total ?? (response.registrations || []).length,
+      });
+    } catch (error) {
+      setRegistrationsError(
+        error.message || "Unable to retrieve event registrations.",
+      );
+    } finally {
+      setRegistrationsLoading(false);
+    }
   };
 
   const refreshMembers = () => {
@@ -748,6 +781,39 @@ const Admin = () => {
       });
     } finally {
       setAccessSaving(false);
+    }
+  };
+
+  const handleDeleteMember = async () => {
+    if (!selectedMember || selectedMember.role === "admin") return;
+
+    const confirmed = window.confirm(
+      `Permanently delete ${selectedMember.full_name} (${selectedMember.email})? This removes the account and its assigned permissions. This action cannot be undone.`,
+    );
+
+    if (!confirmed) return;
+
+    setDeletingMemberId(selectedMember.id);
+    setAccessMessage({ type: "", text: "" });
+
+    try {
+      const response = await apiRequest(`/member/admin/${selectedMember.id}`, {
+        method: "DELETE",
+      });
+
+      setSelectedMember(null);
+      setAccessMessage({
+        type: "success",
+        text: response.message || "Member account deleted successfully.",
+      });
+      refreshMembers();
+    } catch (error) {
+      setAccessMessage({
+        type: "error",
+        text: error.message || "Unable to delete this member account.",
+      });
+    } finally {
+      setDeletingMemberId(null);
     }
   };
 
@@ -1409,6 +1475,15 @@ const Admin = () => {
                     </div>
 
                     <div className="mt-4 flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-3">
+                      <button
+                        type="button"
+                        onClick={() => handleViewRegistrations(event)}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#3154A5]/[0.07] px-3 py-2 text-xs font-semibold text-[#3154A5] transition hover:bg-[#3154A5]/10"
+                      >
+                        <Users className="h-4 w-4" />
+                        Registrations
+                      </button>
+
                       <button
                         type="button"
                         disabled={publishingId === event.id}
@@ -2386,17 +2461,37 @@ const Admin = () => {
                     </div>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedMember(null);
-                      setAccessMessage({ type: "", text: "" });
-                    }}
-                    className="rounded-xl p-2 text-slate-400 transition hover:bg-white hover:text-slate-700"
-                    aria-label="Close member details"
-                  >
-                    <X className="h-5 w-5" />
-                  </button>
+                  <div className="flex items-center gap-2">
+                    {selectedMember.role !== "admin" && (
+                      <button
+                        type="button"
+                        onClick={handleDeleteMember}
+                        disabled={deletingMemberId === selectedMember.id}
+                        className="inline-flex items-center gap-2 rounded-xl border border-red-200 px-3 py-2 text-sm font-semibold text-red-600 transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        {deletingMemberId === selectedMember.id ? (
+                          <LoaderCircle className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <Trash2 className="h-4 w-4" />
+                        )}
+                        {deletingMemberId === selectedMember.id
+                          ? "Deleting..."
+                          : "Delete account"}
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedMember(null);
+                        setAccessMessage({ type: "", text: "" });
+                      }}
+                      className="rounded-xl p-2 text-slate-400 transition hover:bg-white hover:text-slate-700"
+                      aria-label="Close member details"
+                    >
+                      <X className="h-5 w-5" />
+                    </button>
+                  </div>
                 </div>
 
                 <div className="grid gap-7 p-5 sm:p-7 lg:grid-cols-[0.9fr_1.1fr]">
@@ -2659,6 +2754,103 @@ const Admin = () => {
           </div>
         )}
       </div>
+
+      {registrationView && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/60 p-4 backdrop-blur-sm"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget && !registrationsLoading) {
+              setRegistrationView(null);
+              setRegistrationsError("");
+            }
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="event-registrations-title"
+            className="my-auto w-full max-w-2xl overflow-hidden rounded-2xl bg-white shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-4 border-b border-slate-100 bg-slate-50/70 p-5 sm:p-6">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wider text-[#762A7D]">
+                  Event attendance
+                </p>
+                <h2
+                  id="event-registrations-title"
+                  className="mt-1 text-xl font-bold text-[#172B55]"
+                >
+                  {registrationView.event.title} registrations
+                </h2>
+                {!registrationsLoading && !registrationsError && (
+                  <p className="mt-1 text-sm text-slate-500">
+                    {registrationView.total} confirmed registrations
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setRegistrationView(null);
+                  setRegistrationsError("");
+                }}
+                disabled={registrationsLoading}
+                className="rounded-lg p-2 text-slate-400 transition hover:bg-white hover:text-slate-700 disabled:opacity-40"
+                aria-label="Close registrations"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="max-h-[65vh] overflow-y-auto p-5 sm:p-6">
+              {registrationsLoading ? (
+                <div className="flex items-center justify-center gap-3 py-12 text-sm text-slate-500">
+                  <LoaderCircle className="h-5 w-5 animate-spin" />
+                  Loading registrations...
+                </div>
+              ) : registrationsError ? (
+                <p className="rounded-xl bg-red-50 p-4 text-sm text-red-700">
+                  {registrationsError}
+                </p>
+              ) : registrationView.registrations.length === 0 ? (
+                <div className="py-12 text-center">
+                  <Users className="mx-auto h-10 w-10 text-slate-300" />
+                  <p className="mt-3 font-semibold text-slate-600">
+                    No confirmed registrations yet
+                  </p>
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[420px] text-left">
+                    <thead>
+                      <tr className="border-b border-slate-200 text-xs uppercase tracking-wider text-slate-400">
+                        <th className="px-3 py-3 font-semibold">#</th>
+                        <th className="px-3 py-3 font-semibold">Full name</th>
+                        <th className="px-3 py-3 font-semibold">Phone</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {registrationView.registrations.map((person, index) => (
+                        <tr key={`${person.full_name}-${index}`}>
+                          <td className="px-3 py-3 text-sm text-slate-400">
+                            {index + 1}
+                          </td>
+                          <td className="px-3 py-3 text-sm font-medium text-slate-800">
+                            {person.full_name}
+                          </td>
+                          <td className="px-3 py-3 text-sm text-slate-600">
+                            {person.phone || "Not provided"}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {removalTarget && (
         <div
