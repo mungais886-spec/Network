@@ -48,7 +48,7 @@ const useEvents = ({ includePast = false, refreshKey = 0 } = {}) => {
           posterUrl: event.poster_url
             ? event.poster_url.startsWith("http")
               ? event.poster_url
-              : `http://localhost:3000${event.poster_url}`
+              : `https://network-5dw4.onrender.com${event.poster_url}`
             : null,
           attendance_count: Number(event.attendance_count ?? 0),
         }));
