@@ -52,6 +52,7 @@ const Navbar = () => {
     { id: 3, name: "About", to: "/about" },
     { id: 4, name: "Contact", to: "/contact" },
     { id: 5, name: "Leaders", to: "/learders" },
+    { id:6,  name:"Give",  to: "/give"}
   ];
 
   const homeSections = [
@@ -113,7 +114,6 @@ const Navbar = () => {
 
   return (
     <>
-      <HeaderCard />
 
       <header className="sticky top-0 z-50 w-full border-b border-white/10 bg-[#203F82]/95 shadow-lg shadow-[#142D63]/10 backdrop-blur-xl">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">

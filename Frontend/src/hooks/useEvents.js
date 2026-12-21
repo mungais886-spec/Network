@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
-import { apiRequest } from "../Services/Api.js";
+import { apiRequest, API_ORIGIN } from "../Services/Api.js";
 
 const getLocalDate = (value) => {
+  if (!value) return "";
+
   const date = new Date(value);
 
   if (Number.isNaN(date.getTime())) return "";
@@ -14,6 +16,8 @@ const getLocalDate = (value) => {
 };
 
 const formatTime = (value) => {
+  if (!value) return "";
+
   const date = new Date(value);
 
   if (Number.isNaN(date.getTime())) return "";
@@ -22,6 +26,16 @@ const formatTime = (value) => {
     hour: "2-digit",
     minute: "2-digit",
   });
+};
+
+const getPosterUrl = (posterUrl) => {
+  if (!posterUrl) return null;
+
+  if (/^https?:\/\//i.test(posterUrl)) {
+    return posterUrl;
+  }
+
+  return `${API_ORIGIN}${posterUrl.startsWith("/") ? posterUrl : `/${posterUrl}`}`;
 };
 
 const useEvents = ({ includePast = false, refreshKey = 0 } = {}) => {
@@ -38,38 +52,45 @@ const useEvents = ({ includePast = false, refreshKey = 0 } = {}) => {
         setError("");
 
         const data = await apiRequest("/events");
-        const allEvents = data.events ?? [];
 
-        const formattedEvents = allEvents.map((event) => ({
-          ...event,
-          date: getLocalDate(event.start_time),
-          time: formatTime(event.start_time),
-          venue: event.location,
-          posterUrl: event.poster_url
-            ? event.poster_url.startsWith("http")
-              ? event.poster_url
-              : `https://network-5dw4.onrender.com${event.poster_url}`
-            : null,
-          attendance_count: Number(event.attendance_count ?? 0),
-        }));
+        const allEvents = Array.isArray(data.events)
+          ? data.events
+          : [];
 
-        const sortedEvents = formattedEvents.sort(
-          (a, b) => new Date(a.start_time) - new Date(b.start_time),
-        );
+        const formattedEvents = allEvents
+          .filter((event) => event.start_time)
+          .map((event) => ({
+            ...event,
+            date: getLocalDate(event.start_time),
+            time: formatTime(event.start_time),
+            venue: event.location || "",
+            posterUrl: getPosterUrl(event.poster_url),
+            attendance_count: Number(event.attendance_count ?? 0),
+          }))
+          .sort(
+            (a, b) =>
+              new Date(a.start_time).getTime() -
+              new Date(b.start_time).getTime()
+          );
 
         const today = getLocalDate(new Date());
 
         const filteredEvents = includePast
-          ? sortedEvents
-          : sortedEvents.filter((event) => event.date >= today);
+          ? formattedEvents
+          : formattedEvents.filter((event) => event.date >= today);
 
-        if (active) setEvents(filteredEvents);
+        if (active) {
+          setEvents(filteredEvents);
+        }
       } catch (err) {
         if (active) {
           setError(err.message || "Unable to retrieve events.");
+          setEvents([]);
         }
       } finally {
-        if (active) setLoading(false);
+        if (active) {
+          setLoading(false);
+        }
       }
     };
 

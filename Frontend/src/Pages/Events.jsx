@@ -1,6 +1,15 @@
 
-import React, { useState } from "react";
-import { CalendarDays, Clock, MapPin, X, Users, CheckCircle2, LoaderCircle } from "lucide-react";
+import React, { useEffect, useState } from "react";
+import {
+  CalendarDays,
+  Clock,
+  MapPin,
+  X,
+  Users,
+  CheckCircle2,
+  LoaderCircle,
+  History,
+} from "lucide-react";
 import { apiRequest } from "../Services/Api.js";
 import useEvents from "../hooks/useEvents";
 
@@ -11,6 +20,16 @@ const formatEventDate = (event) => {
   const date = new Date(value);
 
   return Number.isNaN(date.getTime()) ? null : date;
+};
+
+const getEventEndTime = (event) => {
+  const value = event.end_time || event.start_time || event.date;
+
+  if (!value) return null;
+
+  const date = new Date(value);
+
+  return Number.isNaN(date.getTime()) ? null : date.getTime();
 };
 
 const isRegistrationClosed = (event) => {
@@ -34,10 +53,46 @@ const Events = () => {
   const [active, setActive] = useState(null);
   const [processing, setProcessing] = useState(null);
   const [messages, setMessages] = useState({});
+  const [activeTab, setActiveTab] = useState("upcoming");
+  const [now, setNow] = useState(Date.now());
 
   const { events, loading, error } = useEvents({
+    includePast: true,
     refreshKey,
   });
+
+  useEffect(() => {
+    const interval = setInterval(() => {
+      setNow(Date.now());
+    }, 60000);
+
+    return () => clearInterval(interval);
+  }, []);
+
+  const upcomingEvents = events
+    .filter((event) => {
+      const endTime = getEventEndTime(event);
+      return endTime === null || endTime > now;
+    })
+    .sort(
+      (a, b) =>
+        new Date(a.start_time || a.date).getTime() -
+        new Date(b.start_time || b.date).getTime()
+    );
+
+  const pastEvents = events
+    .filter((event) => {
+      const endTime = getEventEndTime(event);
+      return endTime !== null && endTime <= now;
+    })
+    .sort(
+      (a, b) =>
+        new Date(b.start_time || b.date).getTime() -
+        new Date(a.start_time || a.date).getTime()
+    );
+
+  const displayedEvents =
+    activeTab === "upcoming" ? upcomingEvents : pastEvents;
 
   const handleRSVP = async (event) => {
     if (processing) return;
@@ -49,15 +104,12 @@ const Events = () => {
     }));
 
     try {
-      const response = await apiRequest(
-        `/events/${event.id}/rsvp`,
-        {
-          method: "POST",
-          body: JSON.stringify({
-            status: "confirmed",
-          }),
-        }
-      );
+      const response = await apiRequest(`/events/${event.id}/rsvp`, {
+        method: "POST",
+        body: JSON.stringify({
+          status: "confirmed",
+        }),
+      });
 
       setMessages((previous) => ({
         ...previous,
@@ -91,12 +143,9 @@ const Events = () => {
     }));
 
     try {
-      const response = await apiRequest(
-        `/events/${event.id}/rsvp`,
-        {
-          method: "DELETE",
-        }
-      );
+      const response = await apiRequest(`/events/${event.id}/rsvp`, {
+        method: "DELETE",
+      });
 
       setMessages((previous) => ({
         ...previous,
@@ -132,16 +181,46 @@ const Events = () => {
         </span>
 
         <h1 className="relative mt-4 text-4xl font-bold sm:text-5xl">
-          Upcoming Events
+          {activeTab === "upcoming" ? "Upcoming Events" : "Past Events"}
         </h1>
 
         <p className="relative mx-auto mt-3 max-w-xl text-white/85">
-          Gatherings, outreaches and fellowship moments. There's a place for you at each one.
+          {activeTab === "upcoming"
+            ? "Gatherings, outreaches and fellowship moments. There's a place for you at each one."
+            : "Take a look back at our past gatherings, outreaches and fellowship moments."}
         </p>
       </section>
 
       <section className="bg-white px-5 py-12 sm:px-8 lg:px-12">
         <div className="mx-auto max-w-6xl">
+          <div className="mb-10 flex justify-center">
+            <div className="inline-flex rounded-xl bg-slate-100 p-1.5">
+              <button
+                type="button"
+                onClick={() => setActiveTab("upcoming")}
+                className={`rounded-lg px-5 py-3 text-sm font-semibold transition ${
+                  activeTab === "upcoming"
+                    ? "bg-[#3855A5] text-white shadow-sm"
+                    : "text-slate-600 hover:text-[#3855A5]"
+                }`}
+              >
+                Upcoming Events ({upcomingEvents.length})
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab("past")}
+                className={`flex items-center gap-2 rounded-lg px-5 py-3 text-sm font-semibold transition ${
+                  activeTab === "past"
+                    ? "bg-[#762A7D] text-white shadow-sm"
+                    : "text-slate-600 hover:text-[#762A7D]"
+                }`}
+              >
+                <History className="h-4 w-4" />
+                Past Events ({pastEvents.length})
+              </button>
+            </div>
+          </div>
 
           {loading && (
             <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
@@ -160,23 +239,31 @@ const Events = () => {
             </p>
           )}
 
-          {!loading && !error && events.length === 0 && (
+          {!loading && !error && displayedEvents.length === 0 && (
             <div className="mx-auto max-w-md rounded-2xl border border-dashed border-slate-300 p-10 text-center">
-              <CalendarDays className="mx-auto h-10 w-10 text-[#3855A5]" />
+              {activeTab === "upcoming" ? (
+                <CalendarDays className="mx-auto h-10 w-10 text-[#3855A5]" />
+              ) : (
+                <History className="mx-auto h-10 w-10 text-[#762A7D]" />
+              )}
 
               <h2 className="mt-4 text-xl font-bold text-[#3855A5]">
-                No upcoming events yet
+                {activeTab === "upcoming"
+                  ? "No upcoming events yet"
+                  : "No past events yet"}
               </h2>
 
               <p className="mt-2 text-slate-600">
-                Check back soon. New events are posted here as they're planned.
+                {activeTab === "upcoming"
+                  ? "Check back soon. New events are posted here as they're planned."
+                  : "Completed events will appear here for you to revisit."}
               </p>
             </div>
           )}
 
-          {!loading && !error && events.length > 0 && (
+          {!loading && !error && displayedEvents.length > 0 && (
             <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
-              {events.map((event) => {
+              {displayedEvents.map((event) => {
                 const date = formatEventDate(event);
                 const attendance = Number(event.attendance_count || 0);
                 const capacity = event.capacity
@@ -189,6 +276,7 @@ const Events = () => {
                 const closed = isRegistrationClosed(event);
                 const busy = processing === event.id;
                 const message = messages[event.id];
+                const isPast = activeTab === "past";
 
                 return (
                   <article
@@ -228,7 +316,13 @@ const Events = () => {
                         </div>
                       )}
 
-                      {registered && (
+                      {isPast && (
+                        <span className="absolute right-3 top-3 rounded-full bg-[#762A7D] px-3 py-1.5 text-xs font-semibold text-white">
+                          Completed
+                        </span>
+                      )}
+
+                      {!isPast && registered && (
                         <span className="absolute right-3 top-3 flex items-center gap-1 rounded-full bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white">
                           <CheckCircle2 className="h-3.5 w-3.5" />
                           Registered
@@ -292,63 +386,73 @@ const Events = () => {
                       </div>
 
                       <div className="mt-auto pt-5">
-                        {message && (
-                          <p
-                            role="status"
-                            className={`mb-3 rounded-lg p-3 text-sm ${
-                              message.type === "success"
-                                ? "bg-emerald-50 text-emerald-700"
-                                : "bg-red-50 text-red-600"
-                            }`}
-                          >
-                            {message.text}
-                          </p>
-                        )}
-
-                        {registered ? (
-                          <button
-                            type="button"
-                            onClick={() => handleCancelRSVP(event)}
-                            disabled={busy}
-                            className="flex w-full items-center justify-center gap-2 rounded-xl border border-red-200 px-4 py-3 text-sm font-semibold text-red-600 transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
-                          >
-                            {busy ? (
-                              <LoaderCircle className="h-4 w-4 animate-spin" />
-                            ) : null}
-                            {busy ? "Please wait..." : "Cancel Registration"}
-                          </button>
-                        ) : closed ? (
-                          <button
-                            type="button"
-                            disabled
-                            className="w-full cursor-not-allowed rounded-xl bg-slate-100 px-4 py-3 text-sm font-semibold text-slate-500"
-                          >
-                            Registration Closed
-                          </button>
-                        ) : full ? (
-                          <button
-                            type="button"
-                            disabled
-                            className="w-full cursor-not-allowed rounded-xl bg-slate-100 px-4 py-3 text-sm font-semibold text-slate-500"
-                          >
-                            Event Fully Booked
-                          </button>
+                        {isPast ? (
+                          <div className="rounded-xl bg-purple-50 px-4 py-3 text-center text-sm font-semibold text-[#762A7D]">
+                            This event has ended
+                          </div>
                         ) : (
-                          <button
-                            type="button"
-                            onClick={() => handleRSVP(event)}
-                            disabled={busy}
-                            className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#3855A5] px-4 py-3 text-sm font-semibold text-white transition hover:bg-[#762A7D] disabled:cursor-not-allowed disabled:opacity-50"
-                          >
-                            {busy ? (
-                              <LoaderCircle className="h-4 w-4 animate-spin" />
-                            ) : null}
-                            {busy
-                              ? "Registering..."
-                              : cancelled
-                                ? "Register Again"
-                                : "Register for Event"}
-                          </button>
+                          <>
+                            {message && (
+                              <p
+                                role="status"
+                                className={`mb-3 rounded-lg p-3 text-sm ${
+                                  message.type === "success"
+                                    ? "bg-emerald-50 text-emerald-700"
+                                    : "bg-red-50 text-red-600"
+                                }`}
+                              >
+                                {message.text}
+                              </p>
+                            )}
+
+                            {registered ? (
+                              <button
+                                type="button"
+                                onClick={() => handleCancelRSVP(event)}
+                                disabled={busy}
+                                className="flex w-full items-center justify-center gap-2 rounded-xl border border-red-200 px-4 py-3 text-sm font-semibold text-red-600 transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
+                              >
+                                {busy ? (
+                                  <LoaderCircle className="h-4 w-4 animate-spin" />
+                                ) : null}
+                                {busy
+                                  ? "Please wait..."
+                                  : "Cancel Registration"}
+                              </button>
+                            ) : closed ? (
+                              <button
+                                type="button"
+                                disabled
+                                className="w-full cursor-not-allowed rounded-xl bg-slate-100 px-4 py-3 text-sm font-semibold text-slate-500"
+                              >
+                                Registration Closed
+                              </button>
+                            ) : full ? (
+                              <button
+                                type="button"
+                                disabled
+                                className="w-full cursor-not-allowed rounded-xl bg-slate-100 px-4 py-3 text-sm font-semibold text-slate-500"
+                              >
+                                Event Fully Booked
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => handleRSVP(event)}
+                                disabled={busy}
+                                className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#3855A5] px-4 py-3 text-sm font-semibold text-white transition hover:bg-[#762A7D] disabled:cursor-not-allowed disabled:opacity-50"
+                              >
+                                {busy ? (
+                                  <LoaderCircle className="h-4 w-4 animate-spin" />
+                                ) : null}
+                                {busy
+                                  ? "Registering..."
+                                  : cancelled
+                                    ? "Register Again"
+                                    : "Register for Event"}
+                              </button>
+                            )}
+                          </>
                         )}
                       </div>
                     </div>

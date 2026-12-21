@@ -1,3 +1,4 @@
+
 import { Routes, Route } from "react-router-dom";
 
 import MainLayout from "./Components/MainLayout";
@@ -29,7 +30,11 @@ import FinanceAudit from "./Pages/Finance/FinanceAudit";
 import FinanceReports from "./Pages/Finance/FinanceReports";
 import FinanceRequisitions from "./Pages/Finance/FinanceRequisitions";
 import TreasurerManager from "./Pages/Finance/TreasurerManager";
+import FinanceGiving from "./Pages/Finance/FinanceGiving";
+
 import LeadershipDashboard from "./Pages/LeadershipDashboard";
+import { Givining } from "./Pages/Givining";
+
 function App() {
   return (
     <Routes>
@@ -41,6 +46,7 @@ function App() {
         <Route path="/events" element={<Events1 />} />
         <Route path="/devotion" element={<Devotional />} />
         <Route path="/identiy" element={<Welcome />} />
+        <Route path="/give" element={<Givining />} />
       </Route>
 
       <Route element={<Outh />}>
@@ -86,6 +92,7 @@ function App() {
         <Route path="reports" element={<FinanceReports />} />
         <Route path="requisitions" element={<FinanceRequisitions />} />
         <Route path="categories" element={<FinanceCategories />} />
+        <Route path="giving" element={<FinanceGiving />} />
         <Route path="audit" element={<FinanceAudit />} />
         <Route path="treasurer" element={<TreasurerManager />} />
       </Route>

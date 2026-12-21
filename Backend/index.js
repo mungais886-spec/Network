@@ -14,6 +14,7 @@ import adminPermissionRoutes from "./routes/adminPermissions.js";
 import financeRoutes from "./routes/finance.js";
 import treasurerRoutes from "./routes/treasurer.js";
 import requisitionRoutes from "./routes/requisitions.js";
+import givingRoutes from "./routes/giving.js";
 
 const app = express();
 
@@ -85,6 +86,7 @@ app.use("/api/leadership", leadershipAppointmentRoutes);
 app.use("/api/finance", financeRoutes);
 app.use("/api/requisitions", requisitionRoutes);
 app.use("/api/treasurer", treasurerRoutes);
+app.use("/api/giving", givingRoutes);
 
 app.get("/", (req, res) => {
   res.send("Welcome to the church website backend");

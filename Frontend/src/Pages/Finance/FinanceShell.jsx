@@ -11,6 +11,7 @@ import {
   ScrollText,
   Tags,
   UserCog,
+  Wallet,
 } from "lucide-react";
 import { financeApi } from "../../api/financeApi.js";
 import {
@@ -98,6 +99,12 @@ export default function FinanceShell() {
       to: "/finance/categories",
       label: "Categories",
       icon: Tags,
+      show: flags.canManageFinance,
+    },
+    {
+      to: "/finance/giving",
+      label: "Giving & Payments",
+      icon: Wallet,
       show: flags.canManageFinance,
     },
     {

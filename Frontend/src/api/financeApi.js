@@ -5,6 +5,7 @@ const AUTH = "/auth";
 const FINANCE = "/finance";
 const REQUISITIONS = "/requisitions";
 const TREASURER = "/treasurer";
+const GIVING = "/giving";
 
 function query(params = {}) {
   const search = new URLSearchParams();
@@ -56,6 +57,21 @@ export const financeApi = {
 
   auditLogs: (params) =>
     apiRequest(`${FINANCE}/audit-logs${query(params)}`),
+
+  givingMethods: () =>
+    apiRequest(GIVING),
+
+  manageGivingMethods: () =>
+    apiRequest(`${GIVING}/manage`),
+
+  createGivingMethod: (body) =>
+    apiRequest(GIVING, send("POST", body)),
+
+  updateGivingMethod: (id, body) =>
+    apiRequest(`${GIVING}/${id}`, send("PUT", body)),
+
+  updateGivingMethodStatus: (id, is_active) =>
+    apiRequest(`${GIVING}/${id}/status`, send("PATCH", { is_active })),
 
   requisitions: (params) =>
     apiRequest(`${REQUISITIONS}${query(params)}`),
