@@ -20,7 +20,6 @@ function query(params = {}) {
 
   return text ? `?${text}` : "";
 }
-
 function send(method, body) {
   return { method, body: JSON.stringify(body ?? {}) };
 }
